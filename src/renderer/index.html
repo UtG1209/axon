@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Axon</title>
+    <!-- https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP
+         font-src is explicit because the self-hosted @fontsource woff2 files are
+         emitted as separate assets and loaded from file:// in a packaged build. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:"
+    />
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
