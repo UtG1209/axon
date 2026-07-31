@@ -1,0 +1,22 @@
+{
+  "name": "ai-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal dashboard for tracking the AI industry — company news, jobs, learning, CV tailoring.",
+  "scripts": {
+    "db:up": "docker-compose up -d",
+    "db:down": "docker-compose down",
+    "db:migrate": "docker exec -i ai_dashboard_postgres psql -U postgres -d ai_dashboard < storage/migrations/001_init.sql",
+    "db:seed": "docker exec -i ai_dashboard_postgres psql -U postgres -d ai_dashboard < storage/seeds/learning_seed.sql",
+    "db:seed:ddds": "docker exec -i ai_dashboard_postgres psql -U postgres -d ai_dashboard < storage/seeds/ddds_seed.sql",
+    "db:seed:ddds:agents": "docker exec -i ai_dashboard_postgres psql -U postgres -d ai_dashboard < storage/seeds/ddds_agents_seed.sql",
+    "install:all": "npm install && npm install --prefix backend && npm install --prefix frontend",
+    "dev:backend": "npm run dev --prefix backend",
+    "dev:frontend": "npm run dev --prefix frontend",
+    "start": "concurrently -n db,backend,frontend -c blue,green,magenta \"npm run db:up\" \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "build": "npm run build --prefix frontend"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}

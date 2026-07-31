@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.vite/
+
+# Environment — never commit keys
+.env
+.env.local
+.env.*.local
+
+# CV — personal document
+src/data/cv.json
+
+# News cache
+src/data/cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Claude local settings (project settings are fine to commit, local overrides are not)
+.claude/settings.local.json

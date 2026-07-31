@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.vite/
+
+# Environment — never expose keys
+.env
+.env.local
+.env.*.local
+
+# CV — personal document, keep out of context
+src/data/cv.json
+
+# Large cached data files
+src/data/cache/
+*.cache.json
+
+# OS / editor noise
+.DS_Store
+.idea/
+.vscode/
+*.log

@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Dashboard — Task Board</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface2: #22263a;
+      --border: #2e3350;
+      --text: #e2e8f0;
+      --muted: #7c85a8;
+      --accent: #6366f1;
+      --accent2: #818cf8;
+
+      --p0: #ef4444;
+      --p1: #f97316;
+      --p2: #eab308;
+      --p3: #22c55e;
+
+      --col-todo: #6366f1;
+      --col-plan: #8b5cf6;
+      --col-inprog: #f59e0b;
+      --col-review: #3b82f6;
+      --col-done: #22c55e;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      padding: 24px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 28px;
+    }
+    .header-left h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+    .header-left span { font-size: 13px; color: var(--muted); margin-top: 2px; display: block; }
+    .last-updated { font-size: 12px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); padding: 6px 12px; border-radius: 8px; }
+
+    .stats { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 20px; flex: 1; min-width: 100px; }
+    .stat-value { font-size: 28px; font-weight: 700; line-height: 1; }
+    .stat-label { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .stat.todo    .stat-value { color: var(--col-todo); }
+    .stat.plan    .stat-value { color: var(--col-plan); }
+    .stat.inprog  .stat-value { color: var(--col-inprog); }
+    .stat.review  .stat-value { color: var(--col-review); }
+    .stat.done    .stat-value { color: var(--col-done); }
+    .stat.total   .stat-value { color: var(--accent2); }
+
+    .progress-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 20px; margin-bottom: 24px; }
+    .progress-header { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 10px; }
+    .progress-header span:first-child { color: var(--muted); }
+    .progress-header span:last-child  { color: var(--col-done); font-weight: 600; }
+    .progress-bar { height: 8px; background: var(--surface2); border-radius: 99px; overflow: hidden; }
+    .progress-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--col-done)); transition: width 0.4s ease; }
+
+    .board { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; align-items: start; }
+    @media (max-width: 1100px) { .board { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 560px)  { .board { grid-template-columns: 1fr; } }
+
+    .column { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    .col-header { padding: 12px 16px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); }
+    .col-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .col-title { font-size: 13px; font-weight: 600; letter-spacing: 0.3px; text-transform: uppercase; }
+    .col-count { margin-left: auto; font-size: 11px; font-weight: 700; border-radius: 99px; padding: 2px 8px; color: #fff; }
+
+    .col-todo   .col-dot { background: var(--col-todo); }
+    .col-plan   .col-dot { background: var(--col-plan); }
+    .col-inprog .col-dot { background: var(--col-inprog); }
+    .col-review .col-dot { background: var(--col-review); }
+    .col-done   .col-dot { background: var(--col-done); }
+    .col-todo   .col-count { background: var(--col-todo); }
+    .col-plan   .col-count { background: var(--col-plan); }
+    .col-inprog .col-count { background: var(--col-inprog); }
+    .col-review .col-count { background: var(--col-review); }
+    .col-done   .col-count { background: var(--col-done); }
+
+    .col-body { padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 75vh; overflow-y: auto; }
+    .col-body::-webkit-scrollbar { width: 4px; }
+    .col-body::-webkit-scrollbar-track { background: transparent; }
+    .col-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+
+    .card { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; cursor: default; transition: border-color 0.15s; }
+    .card:hover { border-color: var(--accent); }
+    .card-top { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+    .card-id { font-size: 10px; color: var(--muted); font-family: monospace; }
+    .priority { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; }
+    .p0 { background: #ef44441a; color: var(--p0); }
+    .p1 { background: #f974161a; color: var(--p1); }
+    .p2 { background: #eab3081a; color: var(--p2); }
+    .p3 { background: #22c55e1a; color: var(--p3); }
+
+    .card-title { font-size: 13px; line-height: 1.4; margin-bottom: 8px; }
+    .done-card .card-title { text-decoration: line-through; color: var(--muted); }
+
+    .card-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+    .card-date { font-size: 10px; color: var(--muted); }
+
+    .tag { display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 4px; }
+    .tag-setup   { background: #7c3aed22; color: #a78bfa; }
+    .tag-news    { background: #0ea5e922; color: #38bdf8; }
+    .tag-jobs    { background: #10b98122; color: #34d399; }
+    .tag-learn   { background: #f59e0b22; color: #fbbf24; }
+    .tag-cv      { background: #ec489922; color: #f472b6; }
+    .tag-infra   { background: #6b728022; color: #9ca3af; }
+    .tag-deploy  { background: #14b8a622; color: #2dd4bf; }
+    .tag-docs    { background: #8b5cf622; color: #c4b5fd; }
+
+    .empty-col { font-size: 12px; color: var(--muted); text-align: center; padding: 20px 10px; font-style: italic; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <h1>AI Dashboard — Task Board</h1>
+    <span>Sprint board · mirrors TASKS.md · Last updated: 2026-06-06</span>
+  </div>
+  <div class="last-updated" id="session-date">Session: 2026-06-06</div>
+</header>
+
+<div class="stats">
+  <div class="stat total">  <div class="stat-value" id="stat-total">0</div>  <div class="stat-label">Total</div></div>
+  <div class="stat todo">   <div class="stat-value" id="stat-todo">0</div>   <div class="stat-label">To Do</div></div>
+  <div class="stat plan">   <div class="stat-value" id="stat-plan">0</div>   <div class="stat-label">Planning</div></div>
+  <div class="stat inprog"> <div class="stat-value" id="stat-inprog">0</div> <div class="stat-label">In Progress</div></div>
+  <div class="stat review"> <div class="stat-value" id="stat-review">0</div> <div class="stat-label">In Review</div></div>
+  <div class="stat done">   <div class="stat-value" id="stat-done">0</div>   <div class="stat-label">Done</div></div>
+</div>
+
+<div class="progress-wrap">
+  <div class="progress-header"><span>Overall Progress</span><span id="progress-pct">0%</span></div>
+  <div class="progress-bar"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
+</div>
+
+<div class="board">
+  <div class="column col-todo">
+    <div class="col-header"><div class="col-dot"></div><span class="col-title">To Do</span><span class="col-count" id="count-todo">0</span></div>
+    <div class="col-body" id="col-todo"></div>
+  </div>
+  <div class="column col-plan">
+    <div class="col-header"><div class="col-dot"></div><span class="col-title">Planning</span><span class="col-count" id="count-plan">0</span></div>
+    <div class="col-body" id="col-plan"></div>
+  </div>
+  <div class="column col-inprog">
+    <div class="col-header"><div class="col-dot"></div><span class="col-title">In Progress</span><span class="col-count" id="count-inprog">0</span></div>
+    <div class="col-body" id="col-inprog"></div>
+  </div>
+  <div class="column col-review">
+    <div class="col-header"><div class="col-dot"></div><span class="col-title">In Review</span><span class="col-count" id="count-review">0</span></div>
+    <div class="col-body" id="col-review"></div>
+  </div>
+  <div class="column col-done">
+    <div class="col-header"><div class="col-dot"></div><span class="col-title">Done</span><span class="col-count" id="count-done">0</span></div>
+    <div class="col-body" id="col-done"></div>
+  </div>
+</div>
+
+<script>
+  const TASKS = {
+    inprog: [],
+    // Plans approved 2026-05-29 — learning-board-phase2, cv-manager, responsive-design, deployment
+    planning: [
+      // Deployment — docs/plans/2026-05-29_deployment.md
+      { id: "#038",  priority: "P1", title: "Vercel deployment — connect repo, set VITE_API_BASE_URL to Railway backend URL",    tag: "infra",  date: "2026-05-26" },
+      { id: "#039",  priority: "P1", title: "Railway deployment — Express backend + Postgres, set all backend env vars",         tag: "infra",  date: "2026-05-26" },
+      { id: "#040",  priority: "P1", title: "Production CORS config — Express allows Vercel URL; dev allows localhost:5173",     tag: "infra",  date: "2026-05-26" },
+    ],
+    todo: [
+      // Company News (no plan yet)
+      { id: "#013c", priority: "P2", title: "Search / filter within company news feed (client-side)",                       tag: "news",   date: "2026-05-26" },
+      { id: "#013d", priority: "P2", title: "Auto-refresh every 30 min + manual refresh button",                            tag: "news",   date: "2026-05-26" },
+      { id: "#022",  priority: "P3", title: "Bookmark / mark-as-read on news items",                                        tag: "news",   date: "2026-05-25" },
+      // CV Manager (no plan yet)
+      { id: "#023",  priority: "P3", title: "CV tailoring history (keyed by date + JD snippet)",                            tag: "cv",     date: "2026-05-25" },
+      // Deployment Lab content (no plan yet)
+      { id: "#020a", priority: "P2", title: "Platform cards — Vercel, Netlify, Railway, AWS, Azure, GCP",                   tag: "deploy", date: "2026-05-26" },
+      { id: "#020b", priority: "P2", title: "Cross-cutting tool cards — Docker, K8s, GitHub Actions, Terraform, Grafana",   tag: "deploy", date: "2026-05-26" },
+      { id: "#020c", priority: "P2", title: "Concept cards — DNS, CDN, serverless vs containers, CI/CD anatomy",            tag: "deploy", date: "2026-05-26" },
+      { id: "#021",  priority: "P2", title: "Deployment skill path — Beginner → Intermediate → Advanced roadmap",           tag: "deploy", date: "2026-05-25" },
+      { id: "#024",  priority: "P3", title: "Personal deployment log — track deployments + notes",                          tag: "deploy", date: "2026-05-25" },
+      { id: "#025",  priority: "P3", title: "Project ideas — step-by-step deploy guides",                                   tag: "deploy", date: "2026-05-25" },
+    ],
+    review: [],
+    done: [
+      // Docs & Setup
+      { id: "#001",  priority: "P0", title: "CLAUDE.md — full onboarding doc with tech stack, structure, conventions",      tag: "docs",  date: "2026-05-25" },
+      { id: "#002",  priority: "P0", title: "CONTEXT.md — vision doc with companies, features, decisions checklist",        tag: "docs",  date: "2026-05-25" },
+      { id: "#003",  priority: "P0", title: "GOTCHAS.md — pre-populated with API quirks and known pitfalls",                tag: "docs",  date: "2026-05-25" },
+      { id: "#004",  priority: "P0", title: "TASKS.md — sprint board with all tasks",                                       tag: "docs",  date: "2026-05-25" },
+      { id: "#005",  priority: "P0", title: "docs/tasks-dashboard.html — visual JIRA-style kanban board",                   tag: "docs",  date: "2026-05-25" },
+      { id: "#006",  priority: "P1", title: ".claude/settings.json — pre-approved commands + blocked dangerous ops",        tag: "setup", date: "2026-05-25" },
+      { id: "#007",  priority: "P1", title: ".claudeignore — node_modules, .env, cv.json excluded",                         tag: "setup", date: "2026-05-25" },
+      { id: "#008",  priority: "P1", title: "docs/ folder structure — plans/, superpowers/ with README files",              tag: "docs",  date: "2026-05-25" },
+      { id: "#009",  priority: "P1", title: "docs/plugins.md — Claude plugin tracker with install status",                  tag: "docs",  date: "2026-05-25" },
+      { id: "#009b", priority: "P2", title: "docs/integration-brief.html — how dashboard + Jarvis connect to website",      tag: "docs",  date: "2026-05-25" },
+      { id: "#009c", priority: "P2", title: "frontend-design plugin installed and active",                                  tag: "setup", date: "2026-05-25" },
+      // Scaffold (2026-05-27)
+      { id: "#011",  priority: "P1", title: "Recreate .env.example",                                                        tag: "setup", date: "2026-05-27" },
+      { id: "#028",  priority: "P1", title: "docker-compose.yml — Postgres service + named volume + healthcheck",           tag: "infra", date: "2026-05-27" },
+      { id: "#031",  priority: "P1", title: "Root package.json + concurrently — npm start orchestration",                   tag: "infra", date: "2026-05-27" },
+      { id: "#029",  priority: "P1", title: "Backend scaffold — Express server, routes folder, pg pool, CORS",              tag: "infra", date: "2026-05-27" },
+      { id: "#030",  priority: "P1", title: "DB schema — storage/migrations/001_init.sql (7 tables)",                       tag: "infra", date: "2026-05-27" },
+      { id: "#011b", priority: "P1", title: "Groq SDK integration + LLM routing helper (backend/src/lib/llm.js)",           tag: "setup", date: "2026-05-27" },
+      { id: "#010",  priority: "P1", title: "Scaffold React + Vite + Tailwind + Zustand + React Router",                    tag: "setup", date: "2026-05-27" },
+      { id: "#011c", priority: "P1", title: "Zustand store schema — 4 slices (news, cv, learning, bookmarks)",              tag: "infra", date: "2026-05-27" },
+      { id: "#012",  priority: "P1", title: "Navbar + routing skeleton — 6 company tabs + 4 feature tabs",                 tag: "infra", date: "2026-05-27" },
+      { id: "#015",  priority: "P1", title: "companies.json — 6 companies with slugs + OR-queries",                         tag: "news",  date: "2026-05-27" },
+      // Company News (2026-05-27)
+      { id: "#013b", priority: "P2", title: "News categorization via Groq (JSON mode, 5 categories)",                      tag: "news",  date: "2026-05-27" },
+      { id: "#014b", priority: "P2", title: "Groq one-line article summarization",                                          tag: "news",  date: "2026-05-27" },
+      { id: "#032",  priority: "P2", title: "Backend news route — Newsdata.io fetch + Groq enrich + Postgres 30-min cache", tag: "news",  date: "2026-05-27" },
+      { id: "#013",  priority: "P1", title: "Generic CompanyTab — 5 sub-tabs, wired to real news data",                    tag: "news",  date: "2026-05-27" },
+      { id: "#014",  priority: "P1", title: "useNews hook — fetch, Zustand cache, AbortController",                         tag: "news",  date: "2026-05-27" },
+      // News cache fix + Learning Hub Phase 1 (2026-05-28)
+      { id: "#032b", priority: "P1", title: "News cache fix — stale-while-revalidate: serve 7-day DB articles, background-refresh 30 min", tag: "news",  date: "2026-05-28" },
+      { id: "#035",  priority: "P1", title: "Backend learning routes — full CRUD for topics + tasks (extended PATCH, DELETE, dynamic SET)", tag: "learn", date: "2026-05-28" },
+      { id: "#036",  priority: "P1", title: "Pre-seed curriculum — learning_seed.sql with AI Engineer + Data Scientist tracks (20 tasks)", tag: "learn", date: "2026-05-28" },
+      { id: "#018a", priority: "P1", title: "Learning board UI — topic sidebar + Kanban with native HTML5 drag-and-drop",   tag: "learn", date: "2026-05-28" },
+      { id: "#018b", priority: "P1", title: "Full CRUD UI — add/edit/delete topics and tasks via modals",                   tag: "learn", date: "2026-05-28" },
+      // Responsive Design (2026-05-29)
+      { id: "#037",  priority: "P1", title: "Responsive layout — mobile hamburger nav, scrollable sub-tabs, stacked Kanban", tag: "infra", date: "2026-05-29" },
+      // CV Manager (2026-05-29)
+      { id: "#019a", priority: "P1", title: "CV Manager — PDF upload zone + extracted text editor + JD textarea",            tag: "cv",    date: "2026-05-29" },
+      { id: "#019b", priority: "P1", title: "Claude SSE streaming — isMounted guard + readerRef.cancel() on unmount",       tag: "cv",    date: "2026-05-29" },
+      { id: "#019c", priority: "P2", title: "Side-by-side diff view (original vs tailored, line-by-line)",                   tag: "cv",    date: "2026-05-29" },
+      { id: "#019d", priority: "P2", title: "Download tailored CV as .txt + copy to clipboard",                              tag: "cv",    date: "2026-05-29" },
+      { id: "#034",  priority: "P2", title: "Backend POST /api/cv/parse (pdf-parse v2) + POST /api/cv/tailor SSE",          tag: "cv",    date: "2026-05-29" },
+      // Learning Board Phase 2 (2026-06-06)
+      { id: "#018c", priority: "P2", title: "Flat All Tasks view with topic + status + source filters",                      tag: "learn", date: "2026-06-06" },
+      { id: "#018d", priority: "P2", title: "Task detail panel — status selector, notes, added_at, source article link",    tag: "learn", date: "2026-06-06" },
+      { id: "#018e", priority: "P2", title: "Learning log — resource CRUD (URL, title, notes) per task in Postgres",        tag: "learn", date: "2026-06-06" },
+      { id: "#018f", priority: "P2", title: "Add to Learn button on news cards → pick topic → task created in Postgres",    tag: "learn", date: "2026-06-06" },
+    ]
+  };
+
+  const TAG_CLASS = { setup:"tag-setup", news:"tag-news", jobs:"tag-jobs", learn:"tag-learn", cv:"tag-cv", infra:"tag-infra", deploy:"tag-deploy", docs:"tag-docs" };
+  const TAG_LABEL = { setup:"setup", news:"company-news", jobs:"job-market", learn:"learning-hub", cv:"cv-manager", infra:"infra", deploy:"deployment", docs:"docs" };
+
+  function renderCard(t, isDone=false) {
+    return `<div class="card ${isDone?'done-card':''}">
+      <div class="card-top">
+        <span class="card-id">${t.id}</span>
+        <span class="priority ${t.priority.toLowerCase()}">${t.priority}</span>
+      </div>
+      <div class="card-title">${t.title}</div>
+      <div class="card-footer">
+        <span class="tag ${TAG_CLASS[t.tag]||'tag-infra'}">${TAG_LABEL[t.tag]||t.tag}</span>
+        <span class="card-date">${t.date}</span>
+      </div>
+    </div>`;
+  }
+
+  function renderCol(id, tasks, isDone=false) {
+    const el = document.getElementById(id);
+    el.innerHTML = tasks.length ? tasks.map(t=>renderCard(t,isDone)).join('') : '<div class="empty-col">Nothing here yet</div>';
+  }
+
+  function updateStats() {
+    const c = { inprog:TASKS.inprog.length, plan:TASKS.planning.length, todo:TASKS.todo.length, review:TASKS.review.length, done:TASKS.done.length };
+    const total = c.inprog + c.plan + c.todo + c.review + c.done;
+    const pct = total ? Math.round((c.done/total)*100) : 0;
+    document.getElementById("stat-total").textContent  = total;
+    document.getElementById("stat-inprog").textContent = c.inprog;
+    document.getElementById("stat-plan").textContent   = c.plan;
+    document.getElementById("stat-todo").textContent   = c.todo;
+    document.getElementById("stat-review").textContent = c.review;
+    document.getElementById("stat-done").textContent   = c.done;
+    document.getElementById("count-inprog").textContent = c.inprog;
+    document.getElementById("count-plan").textContent   = c.plan;
+    document.getElementById("count-todo").textContent   = c.todo;
+    document.getElementById("count-review").textContent = c.review;
+    document.getElementById("count-done").textContent   = c.done;
+    document.getElementById("progress-pct").textContent = pct + "%";
+    document.getElementById("progress-fill").style.width = pct + "%";
+  }
+
+  renderCol("col-inprog", TASKS.inprog);
+  renderCol("col-plan",   TASKS.planning);
+  renderCol("col-todo",   TASKS.todo);
+  renderCol("col-review", TASKS.review);
+  renderCol("col-done",   TASKS.done, true);
+  updateStats();
+</script>
+</body>
+</html>

@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Integration Brief — Dashboard + Jarvis on Personal Website</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.7;
+      color: #1a1a2e;
+      background: #fff;
+      padding: 48px 60px;
+      max-width: 860px;
+      margin: 0 auto;
+    }
+
+    /* Print */
+    @media print {
+      body { padding: 32px 44px; }
+      .no-print { display: none; }
+      h2 { page-break-before: auto; }
+      .card { break-inside: avoid; }
+    }
+
+    /* Save as PDF button */
+    .no-print {
+      position: fixed;
+      top: 20px; right: 20px;
+      background: #6366f1;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .no-print:hover { background: #4f46e5; }
+
+    /* Header */
+    .doc-header {
+      border-bottom: 2px solid #6366f1;
+      padding-bottom: 20px;
+      margin-bottom: 32px;
+    }
+    .doc-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: #6366f1;
+      background: #eef2ff;
+      padding: 3px 10px;
+      border-radius: 4px;
+      margin-bottom: 10px;
+    }
+    .doc-header h1 {
+      font-size: 24px;
+      font-weight: 700;
+      color: #0f0f1a;
+      letter-spacing: -0.4px;
+      margin-bottom: 6px;
+    }
+    .doc-meta {
+      font-size: 12px;
+      color: #6b7280;
+    }
+
+    h2 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #0f0f1a;
+      margin: 28px 0 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    h3 {
+      font-size: 13px;
+      font-weight: 600;
+      color: #374151;
+      margin: 16px 0 6px;
+    }
+    p { margin-bottom: 10px; color: #374151; }
+
+    /* Project cards */
+    .projects {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 12px;
+      margin: 16px 0;
+    }
+    .card {
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card-icon {
+      font-size: 20px;
+      margin-bottom: 8px;
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #0f0f1a;
+      margin-bottom: 4px;
+    }
+    .card-sub {
+      font-size: 11px;
+      color: #6b7280;
+      margin-bottom: 8px;
+    }
+    .card-desc {
+      font-size: 12px;
+      color: #374151;
+      line-height: 1.5;
+    }
+    .card.dashboard { border-top: 3px solid #6366f1; }
+    .card.jarvis    { border-top: 3px solid #f59e0b; }
+    .card.website   { border-top: 3px solid #10b981; }
+
+    /* Architecture diagram */
+    .arch {
+      background: #f8fafc;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 20px;
+      margin: 16px 0;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      line-height: 1.8;
+      color: #374151;
+      white-space: pre;
+    }
+
+    /* Table */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 12px;
+    }
+    th {
+      background: #f3f4f6;
+      text-align: left;
+      padding: 8px 12px;
+      font-weight: 600;
+      color: #374151;
+      border: 1px solid #e5e7eb;
+    }
+    td {
+      padding: 8px 12px;
+      border: 1px solid #e5e7eb;
+      color: #374151;
+      vertical-align: top;
+    }
+    tr:nth-child(even) td { background: #f9fafb; }
+
+    /* Pills */
+    .pill {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 99px;
+      margin: 2px 2px 2px 0;
+    }
+    .pill-blue   { background: #dbeafe; color: #1d4ed8; }
+    .pill-green  { background: #dcfce7; color: #15803d; }
+    .pill-yellow { background: #fef9c3; color: #854d0e; }
+    .pill-purple { background: #ede9fe; color: #6d28d9; }
+    .pill-gray   { background: #f3f4f6; color: #4b5563; }
+
+    /* Route list */
+    .routes {
+      background: #f8fafc;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 16px 20px;
+      margin: 12px 0;
+    }
+    .route-item {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      padding: 5px 0;
+      border-bottom: 1px solid #f0f0f0;
+      font-size: 12px;
+    }
+    .route-item:last-child { border-bottom: none; }
+    .route-path {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: #6366f1;
+      min-width: 180px;
+    }
+    .route-desc { color: #374151; }
+
+    /* Note box */
+    .note {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-left: 3px solid #f59e0b;
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin: 12px 0;
+      font-size: 12px;
+      color: #374151;
+    }
+    .info {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-left: 3px solid #6366f1;
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin: 12px 0;
+      font-size: 12px;
+      color: #374151;
+    }
+
+    .divider { border: none; border-top: 1px solid #e5e7eb; margin: 24px 0; }
+    footer { margin-top: 40px; font-size: 11px; color: #9ca3af; text-align: center; }
+  </style>
+</head>
+<body>
+
+<button class="no-print" onclick="window.print()">Save as PDF</button>
+
+<div class="doc-header">
+  <div class="doc-tag">Integration Brief</div>
+  <h1>Dashboard + Jarvis → Personal Website</h1>
+  <div class="doc-meta">Author: Utkarsh Gupta &nbsp;·&nbsp; Date: 2026-05-25 &nbsp;·&nbsp; Repo: AI Dashboard</div>
+</div>
+
+<h2>1. The Three Projects</h2>
+
+<div class="projects">
+  <div class="card website">
+    <div class="card-icon">🌐</div>
+    <div class="card-title">Personal Website</div>
+    <div class="card-sub">Parent project · public-facing</div>
+    <div class="card-desc">Portfolio, about, contact. The shell that hosts everything. This is what the world sees.</div>
+  </div>
+  <div class="card dashboard">
+    <div class="card-icon">📊</div>
+    <div class="card-title">AI Dashboard</div>
+    <div class="card-sub">This repo · private section</div>
+    <div class="card-desc">Company news, job market, learning hub, CV manager, deployment lab. Built in React + Vite.</div>
+  </div>
+  <div class="card jarvis">
+    <div class="card-icon">🤖</div>
+    <div class="card-title">Jarvis</div>
+    <div class="card-sub">Separate repo · AI assistant</div>
+    <div class="card-desc">Personal AI assistant. Talks, answers, automates. Built separately, embedded via route or iframe.</div>
+  </div>
+</div>
+
+<h2>2. How They Connect</h2>
+
+<p>The personal website is the <strong>outer shell</strong>. The dashboard and Jarvis are embedded inside it as route-based sections. There are two ways to do this:</p>
+
+<table>
+  <tr>
+    <th>Method</th>
+    <th>How it works</th>
+    <th>Best for</th>
+    <th>Complexity</th>
+  </tr>
+  <tr>
+    <td><strong>Option A — Monorepo</strong></td>
+    <td>All three projects live in one repo. Website imports dashboard and Jarvis as local packages or sub-routes.</td>
+    <td>Tightest integration, shared components</td>
+    <td>Medium</td>
+  </tr>
+  <tr>
+    <td><strong>Option B — Separate Repos + iFrame</strong></td>
+    <td>Dashboard and Jarvis are deployed independently. Website embeds them via &lt;iframe&gt; on protected routes.</td>
+    <td>Fastest to ship, each project stays independent</td>
+    <td>Low</td>
+  </tr>
+  <tr>
+    <td><strong>Option C — Separate Repos + Reverse Proxy</strong></td>
+    <td>Website, dashboard, and Jarvis are separate deployments behind one domain (e.g. Vercel rewrites or Nginx).</td>
+    <td>Cleanest URLs, no iframes</td>
+    <td>High</td>
+  </tr>
+</table>
+
+<div class="note">
+  <strong>Recommendation:</strong> Start with <strong>Option B (iFrame)</strong> — ship fast, keep repos independent. Migrate to Option C (reverse proxy) later if you want cleaner URLs. Option A only makes sense if you want shared UI components between all three.
+</div>
+
+<h2>3. Proposed URL Structure (on your website)</h2>
+
+<div class="routes">
+  <div class="route-item">
+    <span class="route-path">yourname.com/</span>
+    <span class="route-desc">Portfolio homepage — about, projects, contact</span>
+  </div>
+  <div class="route-item">
+    <span class="route-path">yourname.com/dashboard</span>
+    <span class="route-desc">AI Dashboard — company news, jobs, learning, CV, deployment</span>
+  </div>
+  <div class="route-item">
+    <span class="route-path">yourname.com/jarvis</span>
+    <span class="route-desc">Jarvis AI assistant</span>
+  </div>
+  <div class="route-item">
+    <span class="route-path">yourname.com/blog</span>
+    <span class="route-desc">Optional — write about what you're learning</span>
+  </div>
+</div>
+
+<div class="info">
+  Both <code>/dashboard</code> and <code>/jarvis</code> should be <strong>password-protected or auth-gated</strong> — they are personal tools, not public features. A simple password env var check or Vercel's built-in password protection is enough.
+</div>
+
+<h2>4. Architecture Diagram</h2>
+
+<div class="arch">
+┌─────────────────────────────────────────────────────┐
+│                  yourname.com                        │
+│              (Personal Website Repo)                 │
+│                                                     │
+│   /          →  Portfolio homepage                  │
+│   /dashboard →  ┌─────────────────────────────┐    │
+│                 │   AI Dashboard (this repo)   │    │
+│                 │   React + Vite               │    │
+│                 │   Deployed: Vercel           │    │
+│                 └─────────────────────────────┘    │
+│   /jarvis    →  ┌─────────────────────────────┐    │
+│                 │   Jarvis (separate repo)     │    │
+│                 │   Deployed: Railway / Vercel │    │
+│                 └─────────────────────────────┘    │
+└─────────────────────────────────────────────────────┘
+
+Integration method (Option B):
+  Website embeds Dashboard via &lt;iframe src="dashboard.vercel.app" /&gt;
+  Website embeds Jarvis   via &lt;iframe src="jarvis.railway.app"   /&gt;
+
+Or (Option C) using Vercel rewrites in vercel.json:
+  { "rewrites": [
+      { "source": "/dashboard/:path*", "destination": "https://dashboard.vercel.app/:path*" },
+      { "source": "/jarvis/:path*",    "destination": "https://jarvis.railway.app/:path*"   }
+  ]}
+</div>
+
+<h2>5. Tech Stack Per Project</h2>
+
+<table>
+  <tr>
+    <th>Project</th>
+    <th>Stack</th>
+    <th>Deployment</th>
+    <th>Repo</th>
+  </tr>
+  <tr>
+    <td><strong>Personal Website</strong></td>
+    <td>
+      <span class="pill pill-blue">React / Next.js</span>
+      <span class="pill pill-green">Tailwind</span>
+    </td>
+    <td>Vercel</td>
+    <td>your-website</td>
+  </tr>
+  <tr>
+    <td><strong>AI Dashboard</strong></td>
+    <td>
+      <span class="pill pill-purple">React + Vite</span>
+      <span class="pill pill-green">Tailwind</span>
+      <span class="pill pill-gray">Zustand</span>
+    </td>
+    <td>Vercel</td>
+    <td>AI Dashboard (this repo)</td>
+  </tr>
+  <tr>
+    <td><strong>Jarvis</strong></td>
+    <td>TBD (your choice)</td>
+    <td>Railway / Render</td>
+    <td>jarvis (separate repo)</td>
+  </tr>
+</table>
+
+<h2>6. What to Do in the Website Project</h2>
+
+<h3>Step 1 — Add a /dashboard route</h3>
+<p>In your website's router, create a protected route at <code>/dashboard</code> that renders the dashboard iframe (or reverse-proxy target). Add a nav link to it in the site header — visible only when logged in / authenticated.</p>
+
+<h3>Step 2 — Add a /jarvis route</h3>
+<p>Same pattern as the dashboard. Once Jarvis is deployed, embed it here.</p>
+
+<h3>Step 3 — Shared nav / header (optional)</h3>
+<p>If you want the website's header to appear above the dashboard, set the iframe to render only the dashboard content (no its own navbar), and let the website shell provide the top-level nav.</p>
+
+<h3>Step 4 — Auth gate</h3>
+<p>Protect <code>/dashboard</code> and <code>/jarvis</code> with a simple auth check. Options:</p>
+<ul style="margin: 6px 0 10px 20px; color: #374151; font-size: 12px; line-height: 1.8;">
+  <li>Vercel Password Protection (simplest — one env var)</li>
+  <li>A hardcoded password check in the route component</li>
+  <li>Clerk / Auth0 / Supabase Auth (if you want proper login)</li>
+</ul>
+
+<hr class="divider" />
+
+<h2>7. Reference Checklist for the Website Project</h2>
+
+<table>
+  <tr><th>Task</th><th>Status</th><th>Notes</th></tr>
+  <tr><td>Deploy AI Dashboard to Vercel, get public URL</td><td>🔜 Pending</td><td>Build this repo first</td></tr>
+  <tr><td>Deploy Jarvis, get public URL</td><td>🔜 Pending</td><td>Separate repo</td></tr>
+  <tr><td>Add /dashboard route to website</td><td>🔜 Pending</td><td>iFrame or reverse proxy</td></tr>
+  <tr><td>Add /jarvis route to website</td><td>🔜 Pending</td><td>iFrame or reverse proxy</td></tr>
+  <tr><td>Auth-gate both routes</td><td>🔜 Pending</td><td>Vercel password or Clerk</td></tr>
+  <tr><td>Update website nav to show Dashboard + Jarvis links</td><td>🔜 Pending</td><td>Only show when authenticated</td></tr>
+</table>
+
+<footer>
+  AI Dashboard repo · Integration Brief · Generated 2026-05-25 · Open in browser → Cmd+P → Save as PDF
+</footer>
+
+</body>
+</html>
