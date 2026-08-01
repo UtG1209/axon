@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, modelLabel, type Chat, type Message, type Section } from '../lib/api'
+import { AddContextModal } from './AddContextModal'
 import { Composer } from './Composer'
 import { MessageList } from './MessageList'
 import { ModelPicker } from './ModelPicker'
@@ -11,6 +12,8 @@ interface Props {
   chat: Chat | null
   /** the section this chat view is scoped to — supplies the default model and id for chat:create */
   section: Section
+  /** every section, for the "+ Add context" picker's cross-section chat list */
+  allSections: Section[]
   onChatCreated: (id: number) => void
   refreshChats: () => Promise<void>
 }
@@ -29,6 +32,7 @@ export function ChatView({
   chatId,
   chat,
   section,
+  allSections,
   onChatCreated,
   refreshChats
 }: Props): React.JSX.Element {
@@ -39,6 +43,7 @@ export function ChatView({
     messages: []
   })
   const [model, setModel] = useState(section.defaultModel)
+  const [addContextOpen, setAddContextOpen] = useState(false)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   /** chatId -> id of the assistant message receiving deltas (negative until adopted) */
   const [streaming, setStreaming] = useState<Record<number, number>>({})
@@ -336,10 +341,26 @@ export function ChatView({
         onDismissError={dismissError}
         leading={
           showPicker ? (
-            <ModelPicker value={model} onChange={setModel} disabled={isStreaming} />
+            <>
+              <ModelPicker value={model} onChange={setModel} disabled={isStreaming} />
+              <button
+                type="button"
+                onClick={() => setAddContextOpen(true)}
+                className="font-display text-sm text-muted hover:text-primary"
+              >
+                + Add context
+              </button>
+            </>
           ) : undefined
         }
       />
+      {addContextOpen && (
+        <AddContextModal
+          sections={allSections}
+          onClose={() => setAddContextOpen(false)}
+          onInsert={(block) => setDraft(draft + block)}
+        />
+      )}
     </main>
   )
 }

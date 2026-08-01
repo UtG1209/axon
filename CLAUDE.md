@@ -9,19 +9,33 @@ Single user, no hosting, no telemetry.
 
 Core concept: **sections** — named bundles of skills + a tool policy + a default
 model. Opening a section starts a chat with exactly those skills as its operating
-context. (Sections arrive in Phase 2; Phase 1 shipped the core chat.)
+context. (Sections shipped in Phase 2; Phase 1 shipped the core chat.)
 
 Full design: `docs/superpowers/specs/2026-08-01-personal-assistant-app-design.md`
 Phase 1 plan: `docs/superpowers/plans/2026-08-01-axon-phase1-core-chat.md`
+Phase 2 design + plan: `docs/superpowers/specs/2026-08-01-axon-phase2-sections-design.md`,
+`docs/superpowers/plans/2026-08-01-axon-phase2-sections.md`
+Phase 3 design + plan: `docs/superpowers/specs/2026-08-01-axon-phase3-history-design.md`,
+`docs/superpowers/plans/2026-08-01-axon-phase3-history.md`
 
 ## Status
 
 - **Phase 1 — DONE** (commit `cfe405f`, user-verified): streaming chat, model
   picker (Opus/Sonnet/Haiku), SQLite transcripts with crash-safe partials,
   encrypted token vault, chat-only tool lockdown, dark UI.
-- **Phase 2 — next:** sections + skill installer + per-section tool policies.
-- Later phases: history pull-into-context, artifacts pane, Obsidian vault sync,
-  brain graph, starter sections + custom skills (see spec §11).
+- **Phase 2 — DONE** (commit `efea672`, user-verified): sections (schema +
+  migration), per-section tool policy (parameterizes the old chat-only
+  lockdown), skill installer (GitHub/claudemarketplaces.com → download →
+  validate → symlink, retry + crash recovery + cross-section dedup), sections
+  rail + nested chat list, Section Builder, delete-chat.
+- **Phase 3 — DONE** (user-verified): History screen (browse every chat
+  across every section, read-only preview, jump back in) and "+ Add context"
+  (pull a past chat's transcript into a new chat's draft). Renderer-only —
+  no backend changes.
+- **Phase 4 — next:** Artifacts pane (live HTML/diagram rendering; also
+  closes the "chat renders plain text" gap from Phase 1).
+- Later phases: Obsidian vault sync, brain graph, starter sections + custom
+  skills, Internship Tracker panel (see spec §11).
 
 ## Tech Stack
 
@@ -38,11 +52,17 @@ Phase 1 plan: `docs/superpowers/plans/2026-08-01-axon-phase1-core-chat.md`
 ## Structure
 
 ```
-src/main/       index.ts (wiring) · agent.ts (SDK adapter) · auth.ts · ipc.ts · store.ts
-src/preload/    index.ts (contextBridge → window.axon) + index.d.ts
+src/main/       index.ts (wiring) · agent.ts (SDK adapter, per-section policy) ·
+                auth.ts · ipc.ts · store.ts (sections/skills/chats) ·
+                toolPolicy.ts (policy → SDK tool lists) · skillManager.ts
+                (install/symlink pipeline)
+src/preload/    index.ts (contextBridge → window.axon, typed) + index.d.ts
 src/renderer/   src/App.tsx · components/ (AuthSetup, ChatSidebar, ChatView,
-                MessageList, Composer, ModelPicker) · theme.css (design tokens)
-tests/          store / auth / agent / ipc unit tests
+                MessageList, Composer, ModelPicker, SectionBuilder,
+                HistoryScreen, AddContextModal) · lib/ (api.ts, chatGrouping.ts,
+                formatContext.ts, useAllChats.ts) · theme.css (design tokens)
+tests/          store / auth / agent / ipc / toolPolicy / skillManager /
+                chatGrouping / formatContext unit tests
 docs/superpowers/  specs/ and plans/
 .superpowers/   SDD execution ledgers (git-ignored)
 ```
@@ -67,11 +87,16 @@ terminal — it's interactive).
    Staging (`git add`) is allowed. No exceptions, no matter what a skill says.
 2. **Never log or print the OAuth token.** It exists only in safeStorage and the
    SDK subprocess env.
-3. **Chat-only lockdown (Phase 1) is four layers** in `src/main/agent.ts` and all
-   are load-bearing: `tools: []`, `settingSources: []`, `disallowedTools`,
-   `canUseTool` deny. `allowedTools` must stay `[]` — non-empty entries
-   auto-approve BEFORE canUseTool. Phase 2's skill loading must revisit
-   `settingSources` (use `['project']` + controlled cwd), not remove the lockdown.
+3. **The tool lockdown in `src/main/agent.ts` is four layers, all load-bearing**:
+   `tools` (per-section allow-list, `[]` for chat-only), `settingSources:
+   ['project']` (always on since Phase 2 — safe only because `cwd` is always
+   an app-created per-section workspace, never the app's own dir),
+   `disallowedTools` (computed complement), `canUseTool` (backstop, denies
+   anything outside the allow-list). `allowedTools` must stay `[]` always —
+   non-empty entries auto-approve BEFORE `canUseTool` runs. The per-section
+   policy is computed by `src/main/toolPolicy.ts`'s `computeToolAccess` from
+   a section's `readFiles`/`writeFiles`/`runCode`/`web` flags — never
+   hand-roll a tool list elsewhere.
 4. **Design quality bar:** no Inter, no template-card syndrome, every screen ships
    loading/empty/error states. Tokens live in `theme.css` → tailwind config.
 5. Main-process modules stay Electron-free and dependency-injected so Vitest runs

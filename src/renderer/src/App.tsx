@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AuthSetup } from './components/AuthSetup'
 import { ChatSidebar } from './components/ChatSidebar'
 import { ChatView } from './components/ChatView'
+import { HistoryScreen } from './components/HistoryScreen'
 import { SectionBuilder } from './components/SectionBuilder'
 import { api, type Chat, type Section } from './lib/api'
 
@@ -14,6 +15,7 @@ function App(): React.JSX.Element {
   const [chats, setChats] = useState<Chat[]>([])
   const [chatsLoading, setChatsLoading] = useState(true)
   const [builderOpen, setBuilderOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   const refreshSections = useCallback(async (): Promise<Section[]> => {
     const list = await api.sectionList()
@@ -82,6 +84,12 @@ function App(): React.JSX.Element {
     [activeChatId, activeSectionId, refreshChats]
   )
 
+  const onContinueChat = useCallback((chat: Chat) => {
+    setActiveSectionId(chat.sectionId)
+    setActiveChatId(chat.id)
+    setHistoryOpen(false)
+  }, [])
+
   if (authed === null) {
     return (
       <div className="grid h-screen place-items-center bg-surface">
@@ -99,38 +107,50 @@ function App(): React.JSX.Element {
 
   return (
     <div className="flex h-screen bg-surface font-body text-primary">
-      <ChatSidebar
-        sections={sections}
-        sectionsLoading={sectionsLoading}
-        activeSectionId={activeSectionId}
-        onSelectSection={(id) => {
-          setActiveSectionId(id)
-          setActiveChatId(null)
-        }}
-        onOpenBuilder={() => setBuilderOpen(true)}
-        chats={chats}
-        chatsLoading={chatsLoading}
-        activeChatId={activeChatId}
-        onSelectChat={setActiveChatId}
-        onNewChat={() => setActiveChatId(null)}
-        onDeleteChat={onDeleteChat}
-      />
-      {activeSection ? (
-        // Remounts on section switch: ChatView keeps per-chat draft/stream state in
-        // refs keyed by chat id, and "new chat" drafts are keyed by 0/negative
-        // placeholder ids that are only unique within one section's session.
-        <ChatView
-          key={activeSection.id}
-          section={activeSection}
-          chatId={activeChatId}
-          chat={chats.find((c) => c.id === activeChatId) ?? null}
-          onChatCreated={setActiveChatId}
-          refreshChats={() => refreshChats(activeSection.id)}
+      {historyOpen ? (
+        <HistoryScreen
+          sections={sections}
+          onContinueChat={onContinueChat}
+          onClose={() => setHistoryOpen(false)}
         />
       ) : (
-        <div className="grid flex-1 place-items-center px-8 text-center text-sm text-muted">
-          {sectionsLoading ? 'Loading…' : 'Create a section to start chatting.'}
-        </div>
+        <>
+          <ChatSidebar
+            sections={sections}
+            sectionsLoading={sectionsLoading}
+            activeSectionId={activeSectionId}
+            onSelectSection={(id) => {
+              setActiveSectionId(id)
+              setActiveChatId(null)
+            }}
+            onOpenBuilder={() => setBuilderOpen(true)}
+            onOpenHistory={() => setHistoryOpen(true)}
+            chats={chats}
+            chatsLoading={chatsLoading}
+            activeChatId={activeChatId}
+            onSelectChat={setActiveChatId}
+            onNewChat={() => setActiveChatId(null)}
+            onDeleteChat={onDeleteChat}
+          />
+          {activeSection ? (
+            // Remounts on section switch: ChatView keeps per-chat draft/stream state in
+            // refs keyed by chat id, and "new chat" drafts are keyed by 0/negative
+            // placeholder ids that are only unique within one section's session.
+            <ChatView
+              key={activeSection.id}
+              section={activeSection}
+              allSections={sections}
+              chatId={activeChatId}
+              chat={chats.find((c) => c.id === activeChatId) ?? null}
+              onChatCreated={setActiveChatId}
+              refreshChats={() => refreshChats(activeSection.id)}
+            />
+          ) : (
+            <div className="grid flex-1 place-items-center px-8 text-center text-sm text-muted">
+              {sectionsLoading ? 'Loading…' : 'Create a section to start chatting.'}
+            </div>
+          )}
+        </>
       )}
       {builderOpen && (
         <SectionBuilder onClose={() => setBuilderOpen(false)} onCreated={onSectionCreated} />

@@ -7,6 +7,7 @@ interface Props {
   activeSectionId: number | null
   onSelectSection: (id: number) => void
   onOpenBuilder: () => void
+  onOpenHistory: () => void
   chats: Chat[]
   chatsLoading: boolean
   activeChatId: number | null
@@ -26,6 +27,7 @@ export function ChatSidebar({
   activeSectionId,
   onSelectSection,
   onOpenBuilder,
+  onOpenHistory,
   chats,
   chatsLoading,
   activeChatId,
@@ -38,9 +40,18 @@ export function ChatSidebar({
 
   return (
     <aside className="flex h-screen w-[260px] shrink-0 flex-col border-r border-line bg-panel">
-      <div className="flex items-baseline gap-2 px-5 pb-4 pt-6">
-        <span className="font-display text-lg font-medium tracking-tight">Axon</span>
-        <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+      <div className="flex items-baseline justify-between gap-2 px-5 pb-4 pt-6">
+        <div className="flex items-baseline gap-2">
+          <span className="font-display text-lg font-medium tracking-tight">Axon</span>
+          <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+        </div>
+        <button
+          type="button"
+          onClick={onOpenHistory}
+          className="font-display text-2xs font-medium uppercase tracking-[0.1em] text-muted hover:text-primary"
+        >
+          History
+        </button>
       </div>
 
       <nav aria-label="Sections" className="shrink-0 px-3">
