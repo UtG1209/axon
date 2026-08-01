@@ -5,10 +5,17 @@ export type SdkEvent =
   | { type: 'system'; subtype: 'init'; session_id: string }
   | { type: 'text_delta'; text: string }
   | { type: 'result'; is_error: boolean; result: string }
-// `cwd` is optional and only consumed by realDeps; it defaults to an inert temp
-// dir so the SDK never anchors the session to the app's process.cwd().
-export interface AgentDeps { runQuery(o: { prompt: string; model: string; token: string; resume?: string; cwd?: string }): AsyncIterable<SdkEvent> }
-export interface Agent { sendMessage(a: { prompt: string; model: string; token: string; resume?: string }, h: TurnHandlers): Promise<void> }
+
+export interface RunQueryArgs {
+  prompt: string; model: string; token: string; resume?: string
+  cwd: string
+  tools: string[]
+  disallowedTools: string[]
+  skills: string[]
+  extraStartupPrompt: string
+}
+export interface AgentDeps { runQuery(o: RunQueryArgs): AsyncIterable<SdkEvent> }
+export interface Agent { sendMessage(a: RunQueryArgs, h: TurnHandlers): Promise<void> }
 
 export function createAgent(deps: AgentDeps): Agent {
   return {
@@ -35,27 +42,28 @@ export function createAgent(deps: AgentDeps): Agent {
   }
 }
 
-// Chat-only tool policy, defence in depth (four independent layers):
-//   1. `tools: []`          — disables the built-in tool set outright (SDK maps
-//                             an empty array to `--tools ""`, so none load).
-//   2. `settingSources: []` — SDK isolation mode. Omitting this loads
-//                             ~/.claude/settings.json and the cwd's
-//                             .claude/settings{,.local}.json, which could
-//                             re-add MCP servers (tools `tools: []` does NOT
-//                             cover), allow-rules that shadow `canUseTool`,
-//                             and hooks that execute shell commands.
-//   3. `disallowedTools`    — belt-and-braces deny-list for the classic tools.
-//   4. `canUseTool`         — backstop; denies any permission request that still
-//                             reaches the host, so a prompt can never hang.
-// `allowedTools: []` is deliberately empty: bare entries there auto-approve a
+// Per-section tool policy, defence in depth (four independent layers), computed
+// by toolPolicy.computeToolAccess from the section's readFiles/writeFiles/runCode/
+// web flags and passed in via `tools`/`disallowedTools`:
+//   1. `tools`             — explicit allow-list. `[]` disables every built-in
+//                             tool (confirmed against the SDK's sdk.d.ts: `tools?:
+//                             string[] | { type: 'preset', ... }`, "[] (empty
+//                             array) - Disable all built-in tools").
+//   2. `settingSources: ['project']` — always on (never `[]`) so `cwd`'s
+//                             `.claude/skills` loads (GOTCHAS.md Phase 2 landmine).
+//                             Safe because `cwd` is always a controlled per-section
+//                             workspace this app creates, never the app's own dir.
+//   3. `disallowedTools`    — belt-and-braces deny-list: the complement of `tools`.
+//   4. `canUseTool`         — backstop; denies any tool not in the allow-list, so
+//                             a permission prompt can never hang.
+// `allowedTools: []` stays deliberately empty: bare entries there auto-approve a
 // tool *before* `canUseTool` is consulted, which would bypass the backstop.
-const DISALLOWED_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebFetch', 'WebSearch']
-
-// Production wiring: adapts the real SDK's message stream to SdkEvent.
-// Verified against @anthropic-ai/claude-agent-sdk 0.3.220 (sdk.d.ts).
+// `skills` is a fifth, independent scoping layer: even if a section's workspace
+// ever contained an unexpected skill directory, only the slugs in `skills` are
+// enabled for this session.
 export function realDeps(): AgentDeps {
   return {
-    async *runQuery({ prompt, model, token, resume, cwd }) {
+    async *runQuery({ prompt, model, token, resume, cwd, tools, disallowedTools, skills, extraStartupPrompt }) {
       const { query } = await import('@anthropic-ai/claude-agent-sdk')
       // Billing must go to the subscription token: strip any ambient API-key
       // auth vars so they can't silently override CLAUDE_CODE_OAUTH_TOKEN.
@@ -64,6 +72,7 @@ export function realDeps(): AgentDeps {
       delete env.ANTHROPIC_AUTH_TOKEN
       delete env.CLAUDE_API_KEY
       env.CLAUDE_CODE_OAUTH_TOKEN = token
+      const allowed = new Set(tools)
       const stream = query({
         prompt,
         options: {
@@ -72,15 +81,19 @@ export function realDeps(): AgentDeps {
           includePartialMessages: true,
           // Never process.cwd(): that would let a .claude dir next to the app
           // influence the session, and anchors resume/session storage there.
-          cwd: cwd ?? tmpdir(),
-          settingSources: [],
-          tools: [],
+          cwd: cwd || tmpdir(),
+          settingSources: ['project'],
+          skills: skills.length ? skills : [],
+          tools,
           allowedTools: [],
-          disallowedTools: DISALLOWED_TOOLS,
-          canUseTool: async () => ({
-            behavior: 'deny',
-            message: 'Axon is chat-only; tool use is disabled.'
-          }),
+          disallowedTools,
+          systemPrompt: extraStartupPrompt
+            ? { type: 'preset', preset: 'claude_code', append: extraStartupPrompt }
+            : undefined,
+          canUseTool: async (toolName, input) =>
+            allowed.has(toolName)
+              ? { behavior: 'allow', updatedInput: input }
+              : { behavior: 'deny', message: `Axon: "${toolName}" is not enabled for this section.` },
           env
         }
       })

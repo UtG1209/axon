@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, DEFAULT_MODEL, modelLabel, type Chat, type Message } from '../lib/api'
+import { api, modelLabel, type Chat, type Message, type Section } from '../lib/api'
 import { Composer } from './Composer'
 import { MessageList } from './MessageList'
 import { ModelPicker } from './ModelPicker'
@@ -9,6 +9,8 @@ interface Props {
   chatId: number | null
   /** row for chatId once the sidebar has caught up; may lag by one refresh */
   chat: Chat | null
+  /** the section this chat view is scoped to — supplies the default model and id for chat:create */
+  section: Section
   onChatCreated: (id: number) => void
   refreshChats: () => Promise<void>
 }
@@ -19,17 +21,24 @@ const NEW_CHAT = 0
 /** Refusals from chat:send that persist nothing — the turn must be rolled back. */
 const NO_WRITE_ERRORS: Record<string, string> = {
   'no-token': 'No token stored. Add a token before sending.',
-  'chat-not-found': 'This chat is no longer available.'
+  'chat-not-found': 'This chat is no longer available.',
+  'section-not-found': "This chat's section no longer exists."
 }
 
-export function ChatView({ chatId, chat, onChatCreated, refreshChats }: Props): React.JSX.Element {
+export function ChatView({
+  chatId,
+  chat,
+  section,
+  onChatCreated,
+  refreshChats
+}: Props): React.JSX.Element {
   // The transcript is stored with the chat it belongs to, so switching chats
   // derives an empty list instead of needing a state reset inside an effect.
   const [transcript, setTranscript] = useState<{ chatId: number | null; messages: Message[] }>({
     chatId: null,
     messages: []
   })
-  const [model, setModel] = useState(DEFAULT_MODEL)
+  const [model, setModel] = useState(section.defaultModel)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   /** chatId -> id of the assistant message receiving deltas (negative until adopted) */
   const [streaming, setStreaming] = useState<Record<number, number>>({})
@@ -163,7 +172,7 @@ export function ChatView({ chatId, chat, onChatCreated, refreshChats }: Props): 
         try {
           let targetId: number
           if (chatId === null) {
-            const created = await api.chatCreate(model)
+            const created = await api.chatCreate(model, section.id)
             targetId = created.id as number
             skipLoadRef.current = targetId
             onChatCreated(targetId)

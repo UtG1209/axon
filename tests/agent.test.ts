@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { createAgent, type AgentDeps, type SdkEvent } from '../src/main/agent'
+import { createAgent, type AgentDeps, type RunQueryArgs, type SdkEvent } from '../src/main/agent'
+
+const baseArgs: RunQueryArgs = {
+  prompt: 'hi', model: 'claude-sonnet-5', token: 't',
+  cwd: '/tmp/axon-section', tools: [], disallowedTools: ['Read'], skills: [], extraStartupPrompt: ''
+}
 
 function fakeDeps(events: SdkEvent[], fail = false): AgentDeps {
   return {
@@ -20,7 +25,7 @@ describe('agent', () => {
     ]))
     const deltas: string[] = []
     let done: { text: string; sid: string } | null = null
-    await agent.sendMessage({ prompt: 'hi', model: 'claude-sonnet-5', token: 't' }, {
+    await agent.sendMessage(baseArgs, {
       onDelta: (t) => deltas.push(t),
       onDone: (text, sid) => { done = { text, sid } },
       onError: () => { throw new Error('should not error') }
@@ -35,18 +40,29 @@ describe('agent', () => {
       { type: 'result', is_error: true, result: 'usage limit reached' }
     ]))
     let err = ''
-    await agent.sendMessage({ prompt: 'hi', model: 'claude-sonnet-5', token: 't' }, {
-      onDelta: () => {}, onDone: () => { throw new Error('no') }, onError: (m) => { err = m }
-    })
+    await agent.sendMessage(baseArgs, { onDelta: () => {}, onDone: () => { throw new Error('no') }, onError: (m) => { err = m } })
     expect(err).toContain('usage limit')
   })
 
   it('reports thrown exceptions via onError', async () => {
     const agent = createAgent(fakeDeps([], true))
     let err = ''
-    await agent.sendMessage({ prompt: 'hi', model: 'claude-sonnet-5', token: 't' }, {
-      onDelta: () => {}, onDone: () => {}, onError: (m) => { err = m }
-    })
+    await agent.sendMessage(baseArgs, { onDelta: () => {}, onDone: () => {}, onError: (m) => { err = m } })
     expect(err).toContain('spawn failed')
+  })
+
+  it('forwards the computed policy, cwd, skills, and startup prompt to runQuery untouched', async () => {
+    let seen: RunQueryArgs | null = null
+    const agent = createAgent({
+      async *runQuery(o) { seen = o; yield { type: 'result', is_error: false, result: 'ok' } }
+    })
+    await agent.sendMessage(
+      { ...baseArgs, tools: ['Read', 'Glob'], skills: ['paper-summarizer'], extraStartupPrompt: 'Be terse.' },
+      { onDelta: () => {}, onDone: () => {}, onError: () => { throw new Error('no') } }
+    )
+    expect(seen!.tools).toEqual(['Read', 'Glob'])
+    expect(seen!.skills).toEqual(['paper-summarizer'])
+    expect(seen!.cwd).toBe('/tmp/axon-section')
+    expect(seen!.extraStartupPrompt).toBe('Be terse.')
   })
 })

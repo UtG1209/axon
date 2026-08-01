@@ -1,12 +1,47 @@
 import { describe, it, expect } from 'vitest'
-import { createStore, type Chat, type Store } from '../src/main/store'
-import { createAgent } from '../src/main/agent'
-import type { SdkEvent } from '../src/main/agent'
-import { createAuth } from '../src/main/auth'
-import { registerIpc, type IpcMainLike, type WebContentsLike } from '../src/main/ipc'
-import { mkdtempSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  existsSync,
+  readlinkSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as tar from 'tar'
+import { createStore, type Chat, type Skill, type Store } from '../src/main/store'
+import { createAgent, type RunQueryArgs, type SdkEvent } from '../src/main/agent'
+import { createAuth } from '../src/main/auth'
+import { registerIpc, type IpcMainLike, type WebContentsLike } from '../src/main/ipc'
+import type { SkillManagerDeps } from '../src/main/skillManager'
+
+// GitHub's tarball API wraps repo contents in a single "<owner>-<repo>-<sha>/"
+// directory; installSkill must strip it. Build a real tarball locally so
+// extraction is exercised for real — only the network fetch is mocked. Mirrors
+// the helper in skillManager.test.ts.
+async function fakeTarball(files: Record<string, string>): Promise<Buffer> {
+  const src = mkdtempSync(join(tmpdir(), 'axon-src-'))
+  const wrapper = 'owner-repo-abc123'
+  const root = join(src, wrapper)
+  mkdirSync(root, { recursive: true })
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(root, name), content)
+  const tarFile = join(src, 'out.tar.gz')
+  await tar.c({ gzip: true, file: tarFile, cwd: src }, [wrapper])
+  const buf = readFileSync(tarFile)
+  rmSync(src, { recursive: true, force: true })
+  return buf
+}
+
+function fetchReturningTarball(buf: Buffer): SkillManagerDeps['fetchImpl'] {
+  return (async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    text: async () => ''
+  })) as unknown as SkillManagerDeps['fetchImpl']
+}
 
 type SendResult = { ok: boolean; error?: string }
 
@@ -22,12 +57,15 @@ interface HarnessOpts {
   gateAt?: number
   // Simulate a destroyed BrowserWindow: getWebContents() / send() throw.
   getWebContents?: () => WebContentsLike
+  fetchImpl?: SkillManagerDeps['fetchImpl']
 }
 
 interface HarnessResult {
   invoke<T = unknown>(ch: string, ...a: unknown[]): T
   sent: Array<{ ch: string; payload: unknown }>
   store: Store
+  root: string
+  getSeenRunQueryArgs: () => RunQueryArgs | null
 }
 
 function harness(events: SdkEvent[], opts: HarnessOpts = {}): HarnessResult {
@@ -35,7 +73,7 @@ function harness(events: SdkEvent[], opts: HarnessOpts = {}): HarnessResult {
   const sent: Array<{ ch: string; payload: unknown }> = []
   const ipcMain: IpcMainLike = {
     handle: (ch, fn) => {
-      handlers.set(ch, fn)
+      handlers.set(ch, fn as never)
     }
   }
   const wc: WebContentsLike = {
@@ -43,33 +81,65 @@ function harness(events: SdkEvent[], opts: HarnessOpts = {}): HarnessResult {
       sent.push({ ch, payload })
     }
   }
-  const store = createStore(':memory:')
+  const store: Store = createStore(':memory:')
   const auth = createAuth(join(mkdtempSync(join(tmpdir(), 'axon-')), 't.bin'), fakeSS)
   auth.saveToken('sk-test')
+  let seenRunQueryArgs: RunQueryArgs | null = null
   const agent = createAgent({
-    async *runQuery() {
+    async *runQuery(o) {
+      seenRunQueryArgs = o
       for (let i = 0; i < events.length; i++) {
         if (opts.gate && i === opts.gateAt) await opts.gate
         yield events[i]
       }
     }
   })
+  const root = mkdtempSync(join(tmpdir(), 'axon-root-'))
   registerIpc({
     ipcMain,
     getWebContents: opts.getWebContents ?? (() => wc),
     store,
     auth,
     agent,
-    encryptionAvailable: () => true
+    encryptionAvailable: () => true,
+    sectionsRoot: join(root, 'sections'),
+    skillsRoot: join(root, 'skills'),
+    skillManagerDeps: {
+      fetchImpl:
+        opts.fetchImpl ??
+        (async () => {
+          throw new Error('no network in tests')
+        })
+    }
   })
   const invoke = <T = unknown>(ch: string, ...a: unknown[]): T => handlers.get(ch)!({}, ...a) as T
-  return { invoke, sent, store }
+  return { invoke, sent, store, root, getSeenRunQueryArgs: () => seenRunQueryArgs }
 }
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 async function waitFor(fn: () => boolean): Promise<void> {
   for (let i = 0; i < 500 && !fn(); i++) await tick()
   if (!fn()) throw new Error('waitFor timed out')
+}
+
+const noPolicy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+
+interface SectionLike {
+  id: number
+}
+
+async function createSection(
+  invoke: <T = unknown>(ch: string, ...a: unknown[]) => T,
+  overrides: Partial<{ name: string; extraStartupPrompt: string; toolPolicy: typeof noPolicy }> = {}
+): Promise<SectionLike> {
+  return invoke('section:create', {
+    name: overrides.name ?? 'Uncategorized',
+    icon: '',
+    color: '#000',
+    toolPolicy: overrides.toolPolicy ?? noPolicy,
+    extraStartupPrompt: overrides.extraStartupPrompt ?? '',
+    defaultModel: 'claude-sonnet-5'
+  })
 }
 
 describe('ipc', () => {
@@ -85,7 +155,11 @@ describe('ipc', () => {
       { type: 'text_delta', text: 'you' },
       { type: 'result', is_error: false, result: 'Hi you' }
     ])
-    const chat = await invoke<Chat>('chat:create', 'claude-sonnet-5')
+    const section = await createSection(invoke)
+    const chat = await invoke<Chat>('chat:create', {
+      model: 'claude-sonnet-5',
+      sectionId: section.id
+    })
     const res = await invoke<SendResult>('chat:send', { chatId: chat.id, text: 'hello world' })
     expect(res.ok).toBe(true)
     const msgs = store.getMessages(chat.id)
@@ -105,13 +179,19 @@ describe('ipc', () => {
       { type: 'text_delta', text: 'par' },
       { type: 'result', is_error: true, result: 'usage limit reached' }
     ])
-    const chat = await invoke<Chat>('chat:create', 'claude-sonnet-5')
+    const section = await createSection(invoke)
+    const chat = await invoke<Chat>('chat:create', {
+      model: 'claude-sonnet-5',
+      sectionId: section.id
+    })
     const res = await invoke<SendResult>('chat:send', { chatId: chat.id, text: 'q' })
     expect(res.ok).toBe(false)
     expect(store.getMessages(chat.id).find((m) => m.role === 'assistant')!.content).toBe('par')
     expect(
       sent.some(
-        (s) => s.ch === 'chat:error' && (s.payload as { message: string }).message.includes('usage limit')
+        (s) =>
+          s.ch === 'chat:error' &&
+          (s.payload as { message: string }).message.includes('usage limit')
       )
     ).toBe(true)
   })
@@ -128,7 +208,11 @@ describe('ipc', () => {
       ],
       { gate, gateAt: 2 } // pause between the two deltas
     )
-    const chat = await invoke<Chat>('chat:create', 'claude-sonnet-5')
+    const section = await createSection(invoke)
+    const chat = await invoke<Chat>('chat:create', {
+      model: 'claude-sonnet-5',
+      sectionId: section.id
+    })
 
     const first = invoke('chat:send', { chatId: chat.id, text: 'one' })
     await waitFor(() => sent.filter((s) => s.ch === 'chat:delta').length === 1)
@@ -166,7 +250,11 @@ describe('ipc', () => {
         }
       }
     )
-    const chat = await invoke<Chat>('chat:create', 'claude-sonnet-5')
+    const section = await createSection(invoke)
+    const chat = await invoke<Chat>('chat:create', {
+      model: 'claude-sonnet-5',
+      sectionId: section.id
+    })
     // Must not hang or reject even though every send() throws.
     expect(await invoke('chat:send', { chatId: chat.id, text: 'q' })).toEqual({ ok: true })
     // Persistence happens before the send attempt, so it survives.
@@ -175,5 +263,203 @@ describe('ipc', () => {
 
     // And the in-flight guard was released despite the throws.
     expect(await invoke('chat:send', { chatId: chat.id, text: 'again' })).toEqual({ ok: true })
+  })
+})
+
+describe('ipc — sections', () => {
+  it('section:create makes a section row and its workspace dir', async () => {
+    const { invoke, root } = harness([])
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const section = await invoke('section:create', {
+      name: 'Coding',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    expect(existsSync(join(root, 'sections', 'coding', '.claude', 'skills'))).toBe(true)
+    expect((await invoke('section:list')) as unknown[]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: section.id })])
+    )
+  })
+})
+
+describe('ipc — chat:create / chat:list are section-scoped', () => {
+  it('creates a chat under a section and lists it back scoped', async () => {
+    const { invoke } = harness([])
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const section = await invoke('section:create', {
+      name: 'Learn',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    const scoped = await invoke('chat:list', section.id)
+    expect(scoped.map((c: { id: number }) => c.id)).toEqual([chat.id])
+  })
+})
+
+describe('ipc — chat:delete', () => {
+  it('removes the chat', async () => {
+    const { invoke } = harness([])
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const section = await invoke('section:create', {
+      name: 'Learn',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    const res = await invoke('chat:delete', chat.id)
+    expect(res.ok).toBe(true)
+    expect(await invoke('chat:list', section.id)).toEqual([])
+  })
+})
+
+describe("ipc — chat:send resolves the section's tool policy, cwd, and skills", () => {
+  it('a runCode section passes Bash through to the agent, scoped to its own workspace', async () => {
+    const { invoke, root, getSeenRunQueryArgs } = harness([
+      { type: 'system', subtype: 'init', session_id: 's1' },
+      { type: 'result', is_error: false, result: 'ok' }
+    ])
+    const policy = { readFiles: false, writeFiles: false, runCode: true, web: false }
+    const section = await invoke('section:create', {
+      name: 'Coding',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: 'Be terse.',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    await invoke('chat:send', { chatId: chat.id, text: 'run ls' })
+    const seen = getSeenRunQueryArgs()!
+    expect(seen.tools).toEqual(['Bash'])
+    expect(seen.cwd).toBe(join(root, 'sections', 'coding'))
+    expect(seen.extraStartupPrompt).toBe('Be terse.')
+  })
+})
+
+describe('ipc — skill install + attach symlinks into the section workspace', () => {
+  it('attach creates a symlink pointing at the shared skill install', async () => {
+    // A minimal successful fetchImpl is exercised in skillManager.test.ts; here we
+    // only need attach's filesystem effect, so install a skill directly via the
+    // store the way a successful skill:install handler would have left it.
+    const { invoke, store, root } = harness([])
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const section = await invoke('section:create', {
+      name: 'Coding',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const skillLocalPath = join(root, 'skills', 'superpowers')
+    const skill = store.createSkill({
+      name: 'superpowers',
+      sourceUrl: 'https://github.com/a/superpowers',
+      localPath: skillLocalPath,
+      slugHint: 'superpowers'
+    })
+    store.markSkillInstalled(skill.id, skillLocalPath)
+    mkdirSync(skillLocalPath, { recursive: true })
+
+    const res = await invoke('skill:attach', { sectionId: section.id, skillId: skill.id })
+    expect(res.ok).toBe(true)
+    const linkPath = join(root, 'sections', 'coding', '.claude', 'skills', 'superpowers')
+    expect(readlinkSync(linkPath)).toBe(skillLocalPath)
+  })
+})
+
+describe('ipc — skill:install persists a real local_path (Finding 1 regression)', () => {
+  it('drives the REAL skill:install handler, then skill:attach, and the resulting symlink points at a real, populated directory', async () => {
+    const tarball = await fakeTarball({
+      'SKILL.md': '# Test Skill',
+      'lib.js': 'module.exports = {}'
+    })
+    const { invoke, store, root } = harness([], { fetchImpl: fetchReturningTarball(tarball) })
+    const section = await createSection(invoke, { name: 'Coding' })
+
+    // Through the real handler — not store.createSkill — so a regression where
+    // localPath is never persisted (or attach silently symlinks to '') is caught.
+    const skill = await invoke<Skill>('skill:install', {
+      name: 'superpowers',
+      sourceUrl: 'https://github.com/foo/bar'
+    })
+    expect(skill.status).toBe('installed')
+    expect(skill.localPath).not.toBe('')
+    expect(existsSync(join(skill.localPath, 'SKILL.md'))).toBe(true)
+
+    const attachRes = await invoke<{ ok: boolean }>('skill:attach', {
+      sectionId: section.id,
+      skillId: skill.id
+    })
+    expect(attachRes.ok).toBe(true)
+
+    const sectionSlug = store.getSection(section.id)!.slug
+    const linkPath = join(root, 'sections', sectionSlug, '.claude', 'skills', skill.slug)
+    const target = readlinkSync(linkPath)
+    expect(target).toBe(skill.localPath)
+    expect(target).not.toBe('')
+    expect(existsSync(join(target, 'SKILL.md'))).toBe(true)
+  })
+})
+
+describe('ipc — skill:attach returns a structured error instead of rejecting (final-review fix 2, Issue A)', () => {
+  it('when linkSkillIntoSection throws (missing localPath on disk), skill:attach resolves { ok: false, error } rather than rejecting', async () => {
+    const { invoke, store } = harness([])
+    const section = await createSection(invoke, { name: 'Coding' })
+    // Simulate a pre-fix "installed" row whose local_path was never actually
+    // created on disk (or is empty) — linkSkillIntoSection's throw-on-missing
+    // guard fires, and the IPC handler must not let that exception escape as
+    // a rejected invoke() promise.
+    const skill = store.createSkill({
+      name: 'broken',
+      sourceUrl: 'https://github.com/a/broken',
+      localPath: '/nonexistent/path/nowhere',
+      slugHint: 'broken'
+    })
+    store.markSkillInstalled(skill.id, '/nonexistent/path/nowhere')
+
+    await expect(
+      invoke('skill:attach', { sectionId: section.id, skillId: skill.id })
+    ).resolves.toEqual(expect.objectContaining({ ok: false, error: expect.any(String) }))
+  })
+})
+
+describe('ipc — skill:install reuses an existing shared install (Finding 3)', () => {
+  it('installing the same sourceUrl twice does not re-download, and returns the same skill', async () => {
+    const tarball = await fakeTarball({ 'SKILL.md': '# Test Skill' })
+    let fetchCalls = 0
+    const baseFetch = fetchReturningTarball(tarball)
+    const countingFetch: SkillManagerDeps['fetchImpl'] = (async (
+      ...args: Parameters<typeof fetch>
+    ) => {
+      fetchCalls++
+      return baseFetch(...args)
+    }) as SkillManagerDeps['fetchImpl']
+    const { invoke } = harness([], { fetchImpl: countingFetch })
+
+    const first = await invoke<Skill>('skill:install', {
+      name: 'superpowers',
+      sourceUrl: 'https://github.com/foo/bar'
+    })
+    expect(first.status).toBe('installed')
+    expect(fetchCalls).toBe(1)
+
+    const second = await invoke<Skill>('skill:install', {
+      name: 'superpowers',
+      sourceUrl: 'https://github.com/foo/bar'
+    })
+    expect(fetchCalls).toBe(1) // no second download — the existing install was reused
+    expect(second.id).toBe(first.id)
+    expect(second.localPath).toBe(first.localPath)
   })
 })

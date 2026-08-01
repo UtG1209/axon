@@ -9,8 +9,46 @@ declare global {
 /** The preload bridge. Every main-process call in the renderer goes through here. */
 export const api = window.axon
 
+export interface ToolPolicy {
+  readFiles: boolean
+  writeFiles: boolean
+  runCode: boolean
+  web: boolean
+}
+export const EMPTY_TOOL_POLICY: ToolPolicy = {
+  readFiles: false,
+  writeFiles: false,
+  runCode: false,
+  web: false
+}
+
+export interface Section {
+  id: number
+  slug: string
+  name: string
+  icon: string
+  color: string
+  toolPolicy: ToolPolicy
+  extraStartupPrompt: string
+  defaultModel: string
+  sortOrder: number
+  createdAt: string
+}
+
+export interface Skill {
+  id: number
+  slug: string
+  name: string
+  sourceUrl: string
+  localPath: string
+  status: 'installing' | 'installed' | 'failed'
+  failReason: string | null
+  installedAt: string
+}
+
 export interface Chat {
   id: number
+  sectionId: number
   title: string
   model: string
   createdAt: string

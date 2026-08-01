@@ -2,37 +2,85 @@ import { useCallback, useEffect, useState } from 'react'
 import { AuthSetup } from './components/AuthSetup'
 import { ChatSidebar } from './components/ChatSidebar'
 import { ChatView } from './components/ChatView'
-import { api, type Chat } from './lib/api'
+import { SectionBuilder } from './components/SectionBuilder'
+import { api, type Chat, type Section } from './lib/api'
 
 function App(): React.JSX.Element {
-  const [authed, setAuthed] = useState<boolean | null>(null) // null = still checking
+  const [authed, setAuthed] = useState<boolean | null>(null)
+  const [sections, setSections] = useState<Section[]>([])
+  const [sectionsLoading, setSectionsLoading] = useState(true)
+  const [activeSectionId, setActiveSectionId] = useState<number | null>(null)
   const [activeChatId, setActiveChatId] = useState<number | null>(null)
   const [chats, setChats] = useState<Chat[]>([])
   const [chatsLoading, setChatsLoading] = useState(true)
+  const [builderOpen, setBuilderOpen] = useState(false)
 
-  // App owns the chat list: the sidebar renders it and ChatView appends to it.
-  const refreshChats = useCallback(async () => {
-    const list = await api.chatList()
+  const refreshSections = useCallback(async (): Promise<Section[]> => {
+    const list = await api.sectionList()
+    setSections(list)
+    setSectionsLoading(false)
+    return list
+  }, [])
+
+  const refreshChats = useCallback(async (sectionId: number) => {
+    setChatsLoading(true)
+    const list = await api.chatList(sectionId)
     setChats(list)
     setChatsLoading(false)
   }, [])
 
   useEffect(() => {
     let alive = true
-    api.authStatus().then((s) => {
+    api.authStatus().then(async (s) => {
       if (!alive) return
       setAuthed(s.hasToken)
-      if (s.hasToken) void refreshChats()
+      if (s.hasToken) {
+        const list = await refreshSections()
+        if (alive && list.length > 0) setActiveSectionId(list[0].id)
+      }
     })
     return () => {
       alive = false
     }
-  }, [refreshChats])
+  }, [refreshSections])
 
-  const onAuthed = useCallback(() => {
+  useEffect(() => {
+    if (activeSectionId === null) return
+    let alive = true
+    void Promise.resolve().then(async () => {
+      if (!alive) return
+      await refreshChats(activeSectionId)
+    })
+    return () => {
+      alive = false
+    }
+  }, [activeSectionId, refreshChats])
+
+  const onAuthed = useCallback(async () => {
     setAuthed(true)
-    void refreshChats()
-  }, [refreshChats])
+    const list = await refreshSections()
+    if (list.length > 0) setActiveSectionId(list[0].id)
+  }, [refreshSections])
+
+  const onSectionCreated = useCallback(
+    async (section: Section) => {
+      await refreshSections()
+      setActiveSectionId(section.id)
+      setActiveChatId(null)
+      setBuilderOpen(false)
+    },
+    [refreshSections]
+  )
+
+  const onDeleteChat = useCallback(
+    async (chatId: number) => {
+      const res = await api.chatDelete(chatId)
+      if (!res.ok) return
+      if (activeChatId === chatId) setActiveChatId(null)
+      if (activeSectionId !== null) void refreshChats(activeSectionId)
+    },
+    [activeChatId, activeSectionId, refreshChats]
+  )
 
   if (authed === null) {
     return (
@@ -47,21 +95,46 @@ function App(): React.JSX.Element {
 
   if (!authed) return <AuthSetup onDone={onAuthed} />
 
+  const activeSection = sections.find((s) => s.id === activeSectionId) ?? null
+
   return (
     <div className="flex h-screen bg-surface font-body text-primary">
       <ChatSidebar
+        sections={sections}
+        sectionsLoading={sectionsLoading}
+        activeSectionId={activeSectionId}
+        onSelectSection={(id) => {
+          setActiveSectionId(id)
+          setActiveChatId(null)
+        }}
+        onOpenBuilder={() => setBuilderOpen(true)}
         chats={chats}
-        loading={chatsLoading}
+        chatsLoading={chatsLoading}
         activeChatId={activeChatId}
-        onSelect={setActiveChatId}
+        onSelectChat={setActiveChatId}
         onNewChat={() => setActiveChatId(null)}
+        onDeleteChat={onDeleteChat}
       />
-      <ChatView
-        chatId={activeChatId}
-        chat={chats.find((c) => c.id === activeChatId) ?? null}
-        onChatCreated={setActiveChatId}
-        refreshChats={refreshChats}
-      />
+      {activeSection ? (
+        // Remounts on section switch: ChatView keeps per-chat draft/stream state in
+        // refs keyed by chat id, and "new chat" drafts are keyed by 0/negative
+        // placeholder ids that are only unique within one section's session.
+        <ChatView
+          key={activeSection.id}
+          section={activeSection}
+          chatId={activeChatId}
+          chat={chats.find((c) => c.id === activeChatId) ?? null}
+          onChatCreated={setActiveChatId}
+          refreshChats={() => refreshChats(activeSection.id)}
+        />
+      ) : (
+        <div className="grid flex-1 place-items-center px-8 text-center text-sm text-muted">
+          {sectionsLoading ? 'Loading…' : 'Create a section to start chatting.'}
+        </div>
+      )}
+      {builderOpen && (
+        <SectionBuilder onClose={() => setBuilderOpen(false)} onCreated={onSectionCreated} />
+      )}
     </div>
   )
 }

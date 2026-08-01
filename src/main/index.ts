@@ -5,6 +5,7 @@ import { createStore } from './store'
 import { createAuth } from './auth'
 import { createAgent, realDeps } from './agent'
 import { registerIpc } from './ipc'
+import { ensureSectionWorkspace, sectionWorkspaceDir } from './skillManager'
 
 let win: BrowserWindow | null = null
 
@@ -26,11 +27,8 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  // Dropped URLs (drag-and-drop, etc.) must not navigate the privileged renderer.
   win.webContents.on('will-navigate', (e) => e.preventDefault())
 
-  // HMR for renderer base on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
   if (process.env['ELECTRON_RENDERER_URL']) {
     win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
@@ -38,16 +36,9 @@ function createWindow(): void {
   }
 }
 
-// This method will be called when Electron has finished
-// initialization and is ready to create browser windows.
-// Some APIs can only be used after this event occurs.
-app.whenReady().then(() => {
-  // Set app user model id for windows
+app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.electron')
 
-  // Default open or close DevTools by F12 in development
-  // and ignore CommandOrControl + R in production.
-  // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
@@ -56,32 +47,43 @@ app.whenReady().then(() => {
   const store = createStore(join(dataDir, 'axon.db'))
   const auth = createAuth(join(dataDir, 'token.bin'), safeStorage)
   const agent = createAgent(realDeps())
+  const sectionsRoot = join(dataDir, 'sections')
+  const skillsRoot = join(dataDir, 'skills')
+
+  // Every section (including the migration-created Uncategorized one) needs a
+  // real workspace dir before its first chat can run — the SDK session's cwd is
+  // never optional now that settingSources stays on unconditionally (Task 3).
+  for (const section of store.listSections()) {
+    await ensureSectionWorkspace(sectionWorkspaceDir(sectionsRoot, section.slug))
+  }
+
+  // A skill install that was mid-flight when the app last quit/crashed left its
+  // row stuck at status: 'installing' forever — nothing else ever revisits it.
+  // Sweep those to 'failed' on startup so SectionBuilder's retry action can
+  // pick them back up instead of them silently blocking forever.
+  store.markStuckInstallsFailed()
+
   registerIpc({
     ipcMain,
     getWebContents: () => win!.webContents,
     store,
     auth,
     agent,
-    encryptionAvailable: () => safeStorage.isEncryptionAvailable()
+    encryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+    sectionsRoot,
+    skillsRoot,
+    skillManagerDeps: { fetchImpl: fetch }
   })
 
   createWindow()
 
   app.on('activate', function () {
-    // On macOS it's common to re-create a window in the app when the
-    // dock icon is clicked and there are no other windows open.
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
-// Quit when all windows are closed, except on macOS. There, it's common
-// for applications and their menu bar to stay active until the user quits
-// explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
 })
-
-// In this file you can include the rest of your app's specific main process
-// code. You can also put them in separate files and require them here.

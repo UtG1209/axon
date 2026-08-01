@@ -1,9 +1,22 @@
-import type { Store } from './store'
+import { rm } from 'node:fs/promises'
+import type { Store, ToolPolicy } from './store'
 import type { Auth } from './auth'
 import type { Agent } from './agent'
+import { computeToolAccess } from './toolPolicy'
+import {
+  installSkill,
+  sectionWorkspaceDir,
+  ensureSectionWorkspace,
+  linkSkillIntoSection,
+  unlinkSkillFromSection,
+  type SkillManagerDeps
+} from './skillManager'
 
 export interface IpcMainLike {
-  handle<Args extends unknown[]>(channel: string, fn: (event: unknown, ...args: Args) => unknown): void
+  handle<Args extends unknown[]>(
+    channel: string,
+    fn: (event: unknown, ...args: Args) => unknown
+  ): void
 }
 export interface WebContentsLike {
   send(channel: string, payload: unknown): void
@@ -16,8 +29,21 @@ export function registerIpc(deps: {
   auth: Auth
   agent: Agent
   encryptionAvailable: () => boolean
+  sectionsRoot: string
+  skillsRoot: string
+  skillManagerDeps: SkillManagerDeps
 }): void {
-  const { ipcMain, getWebContents, store, auth, agent, encryptionAvailable } = deps
+  const {
+    ipcMain,
+    getWebContents,
+    store,
+    auth,
+    agent,
+    encryptionAvailable,
+    sectionsRoot,
+    skillsRoot,
+    skillManagerDeps
+  } = deps
 
   // The window can be closed mid-stream, after which getWebContents() or send()
   // throws 'Object has been destroyed'. That throw would escape the turn handlers
@@ -55,15 +81,120 @@ export function registerIpc(deps: {
     return { ok: true }
   })
 
-  ipcMain.handle('chat:create', (_e, model: string) => store.createChat(model))
-  ipcMain.handle('chat:list', () => store.listChats())
+  ipcMain.handle(
+    'section:create',
+    async (
+      _e,
+      input: {
+        name: string
+        icon: string
+        color: string
+        toolPolicy: ToolPolicy
+        extraStartupPrompt: string
+        defaultModel: string
+      }
+    ) => {
+      const section = store.createSection(input)
+      await ensureSectionWorkspace(sectionWorkspaceDir(sectionsRoot, section.slug))
+      return section
+    }
+  )
+  ipcMain.handle('section:list', () => store.listSections())
+  ipcMain.handle(
+    'section:update',
+    (_e, id: number, patch: Parameters<Store['updateSection']>[1]) => {
+      store.updateSection(id, patch)
+      return { ok: true }
+    }
+  )
+  ipcMain.handle('section:delete', async (_e, id: number) => {
+    const section = store.getSection(id)
+    store.deleteSection(id)
+    if (section)
+      await rm(sectionWorkspaceDir(sectionsRoot, section.slug), { recursive: true, force: true })
+    return { ok: true }
+  })
+
+  ipcMain.handle(
+    'skill:install',
+    async (_e, { name, sourceUrl }: { name: string; sourceUrl: string }) => {
+      // One shared install per sourceUrl (design spec §3): reuse an existing
+      // successful install instead of re-downloading. The caller's subsequent
+      // skill:attach then symlinks this shared localPath into the new section.
+      const existing = store
+        .listSkills()
+        .find((s) => s.sourceUrl === sourceUrl && s.status === 'installed')
+      if (existing) return existing
+
+      const slugHint = name || sourceUrl
+      const created = store.createSkill({ name, sourceUrl, localPath: '', slugHint })
+      const result = await installSkill(
+        { name, sourceUrl, skillsRoot, slug: created.slug },
+        skillManagerDeps
+      )
+      if (result.ok) store.markSkillInstalled(created.id, result.localPath)
+      else store.markSkillFailed(created.id, result.reason)
+      return store.getSkill(created.id)
+    }
+  )
+  ipcMain.handle('skill:listForSection', (_e, sectionId: number) =>
+    store.listSkillsForSection(sectionId)
+  )
+  ipcMain.handle(
+    'skill:attach',
+    async (_e, { sectionId, skillId }: { sectionId: number; skillId: number }) => {
+      const section = store.getSection(sectionId)
+      const skill = store.getSkill(skillId)
+      if (!section || !skill || skill.status !== 'installed')
+        return { ok: false, error: 'not-installable' }
+      store.attachSkillToSection(sectionId, skillId)
+      try {
+        await linkSkillIntoSection(
+          sectionWorkspaceDir(sectionsRoot, section.slug),
+          skill.slug,
+          skill.localPath
+        )
+      } catch (e: unknown) {
+        // linkSkillIntoSection throws on a missing/empty local_path (see
+        // skillManager.ts) — an IPC handler throwing is a bug in itself, since
+        // ipcRenderer.invoke() callers expect a structured result, not a
+        // rejected promise from an unexpected main-process exception.
+        const message = e instanceof Error ? e.message : String(e)
+        return { ok: false, error: message }
+      }
+      return { ok: true }
+    }
+  )
+  ipcMain.handle(
+    'skill:detach',
+    async (_e, { sectionId, skillId }: { sectionId: number; skillId: number }) => {
+      const section = store.getSection(sectionId)
+      const skill = store.getSkill(skillId)
+      store.detachSkillFromSection(sectionId, skillId)
+      if (section && skill)
+        await unlinkSkillFromSection(sectionWorkspaceDir(sectionsRoot, section.slug), skill.slug)
+      return { ok: true }
+    }
+  )
+
+  ipcMain.handle('chat:create', (_e, { model, sectionId }: { model: string; sectionId: number }) =>
+    store.createChat(model, sectionId)
+  )
+  ipcMain.handle('chat:list', (_e, sectionId?: number) => store.listChats(sectionId))
   ipcMain.handle('chat:messages', (_e, chatId: number) => store.getMessages(chatId))
+  ipcMain.handle('chat:delete', (_e, chatId: number) => {
+    if (inFlight.has(chatId)) return { ok: false, error: 'busy' }
+    store.deleteChat(chatId)
+    return { ok: true }
+  })
 
   ipcMain.handle('chat:send', async (_e, { chatId, text }: { chatId: number; text: string }) => {
     const token = auth.getToken()
     if (!token) return { ok: false, error: 'no-token' }
     const chat = store.listChats().find((c) => c.id === chatId)
     if (!chat) return { ok: false, error: 'chat-not-found' }
+    const section = store.getSection(chat.sectionId)
+    if (!section) return { ok: false, error: 'section-not-found' }
     // Refuse before any write, so a rejected turn leaves no trace.
     if (inFlight.has(chatId)) return { ok: false, error: 'busy' }
     inFlight.add(chatId)
@@ -72,6 +203,13 @@ export function registerIpc(deps: {
     if (chat.title === 'New chat') store.setChatTitle(chatId, text.slice(0, 40))
     const assistant = store.addMessage(chatId, 'assistant', '')
     let acc = ''
+
+    const { tools, disallowedTools } = computeToolAccess(section.toolPolicy)
+    const skills = store
+      .listSkillsForSection(section.id)
+      .filter((s) => s.status === 'installed')
+      .map((s) => s.slug)
+    const cwd = sectionWorkspaceDir(sectionsRoot, section.slug)
 
     return await new Promise<{ ok: boolean; error?: string }>((resolve) => {
       let settled = false
@@ -91,7 +229,12 @@ export function registerIpc(deps: {
             prompt: text,
             model: chat.model,
             token,
-            resume: store.getChatSessionId(chatId) ?? undefined
+            resume: store.getChatSessionId(chatId) ?? undefined,
+            cwd,
+            tools,
+            disallowedTools,
+            skills,
+            extraStartupPrompt: section.extraStartupPrompt
           },
           {
             onDelta: (t) => {
