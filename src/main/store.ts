@@ -35,6 +35,8 @@ export interface Chat {
   model: string
   createdAt: string
   updatedAt: string
+  vaultSyncedAt: string | null
+  vaultNotePath: string | null
 }
 export interface Message {
   id: number
@@ -79,18 +81,16 @@ export interface Store {
   getMessages(chatId: number): Message[]
   addMessage(chatId: number, role: 'user' | 'assistant', content: string): Message
   updateMessageContent(id: number, content: string): void
-  recordArtifacts(
-    chatId: number,
-    messageId: number,
-    artifacts: { kind: 'html' | 'svg' | 'mermaid'; title: string; content: string }[]
-  ): void
   setChatTitle(chatId: number, title: string): void
   setChatSessionId(chatId: number, sessionId: string): void
   getChatSessionId(chatId: number): string | null
+  getChat(id: number): Chat | null
+  setChatVaultSync(chatId: number, notePath: string): void
+  listChatsNeedingVaultSync(): Chat[]
   close(): void
 }
 
-function slugify(s: string): string {
+export function slugify(s: string): string {
   return (
     s
       .toLowerCase()
@@ -146,16 +146,15 @@ export function createStore(dbPath: string): Store {
       content TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
-    CREATE TABLE IF NOT EXISTS artifacts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      chat_id INTEGER NOT NULL REFERENCES chats(id),
-      message_id INTEGER NOT NULL REFERENCES messages(id),
-      kind TEXT NOT NULL CHECK (kind IN ('html','svg','mermaid')),
-      title TEXT NOT NULL,
-      content TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
   `)
+
+  // Phase 4's artifacts table was write-only and confirmed unused by two
+  // phases in a row (Phase 4 itself re-derives artifacts from message
+  // content for rendering; Phase 5's vault export does the same) — dropped
+  // rather than carried forward as dead schema. Idempotent via IF EXISTS,
+  // no PRAGMA table_info guard needed (that pattern is only for ALTER
+  // TABLE ADD COLUMN, which has no IF NOT EXISTS equivalent in SQLite).
+  db.exec(`DROP TABLE IF EXISTS artifacts`)
 
   // --- migration: chats.section_id + Uncategorized backfill (idempotent) -----
   const chatCols = db.prepare(`PRAGMA table_info(chats)`).all() as { name: string }[]
@@ -198,6 +197,16 @@ export function createStore(dbPath: string): Store {
   ).run('Reinstall required (missing local path)')
   // ---------------------------------------------------------------------------
 
+  // --- migration: chats.vault_synced_at / vault_note_path (idempotent) -------
+  const chatColsForVault = db.prepare(`PRAGMA table_info(chats)`).all() as { name: string }[]
+  if (!chatColsForVault.some((c) => c.name === 'vault_synced_at')) {
+    db.exec(`ALTER TABLE chats ADD COLUMN vault_synced_at TEXT`)
+  }
+  if (!chatColsForVault.some((c) => c.name === 'vault_note_path')) {
+    db.exec(`ALTER TABLE chats ADD COLUMN vault_note_path TEXT`)
+  }
+  // ---------------------------------------------------------------------------
+
   interface SectionRow {
     id: number
     slug: string
@@ -228,6 +237,8 @@ export function createStore(dbPath: string): Store {
     session_id: string | null
     created_at: string
     updated_at: string
+    vault_synced_at: string | null
+    vault_note_path: string | null
   }
   interface MessageRow {
     id: number
@@ -274,7 +285,9 @@ export function createStore(dbPath: string): Store {
     title: r.title,
     model: r.model,
     createdAt: r.created_at,
-    updatedAt: r.updated_at
+    updatedAt: r.updated_at,
+    vaultSyncedAt: r.vault_synced_at,
+    vaultNotePath: r.vault_note_path
   })
   const rowToMsg = (r: MessageRow): Message => ({
     id: r.id,
@@ -419,11 +432,6 @@ export function createStore(dbPath: string): Store {
       return (rows as ChatRow[]).map(rowToChat)
     },
     deleteChat(chatId) {
-      // artifacts.chat_id/message_id both REFERENCE chats/messages with
-      // foreign keys enforced (better-sqlite3 turns them on) — must delete
-      // child rows first or this throws SQLITE_CONSTRAINT_FOREIGNKEY for any
-      // chat that has a recorded artifact.
-      db.prepare(`DELETE FROM artifacts WHERE chat_id = ?`).run(chatId)
       db.prepare(`DELETE FROM messages WHERE chat_id = ?`).run(chatId)
       db.prepare(`DELETE FROM chats WHERE id = ?`).run(chatId)
     },
@@ -444,12 +452,23 @@ export function createStore(dbPath: string): Store {
     updateMessageContent(id, content) {
       db.prepare(`UPDATE messages SET content = ? WHERE id = ?`).run(content, id)
     },
-    recordArtifacts(chatId, messageId, artifacts) {
-      if (artifacts.length === 0) return
-      const insert = db.prepare(
-        `INSERT INTO artifacts (chat_id, message_id, kind, title, content) VALUES (?,?,?,?,?)`
-      )
-      for (const a of artifacts) insert.run(chatId, messageId, a.kind, a.title, a.content)
+    getChat(id) {
+      const r = db.prepare(`SELECT * FROM chats WHERE id = ?`).get(id) as ChatRow | undefined
+      return r ? rowToChat(r) : null
+    },
+    setChatVaultSync(chatId, notePath) {
+      db.prepare(
+        `UPDATE chats SET vault_synced_at = datetime('now'), vault_note_path = ? WHERE id = ?`
+      ).run(notePath, chatId)
+    },
+    listChatsNeedingVaultSync() {
+      return (
+        db
+          .prepare(
+            `SELECT * FROM chats WHERE vault_synced_at IS NULL OR updated_at > vault_synced_at ORDER BY updated_at ASC`
+          )
+          .all() as ChatRow[]
+      ).map(rowToChat)
     },
     setChatTitle(chatId, title) {
       db.prepare(`UPDATE chats SET title = ? WHERE id = ?`).run(title, chatId)

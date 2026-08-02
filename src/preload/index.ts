@@ -58,12 +58,11 @@ const api = {
   chatDelete: (chatId: number): Promise<OkOrError> => ipcRenderer.invoke('chat:delete', chatId),
   chatSend: (args: { chatId: number; text: string }): Promise<OkOrError> =>
     ipcRenderer.invoke('chat:send', args),
-  artifactRecord: (
-    chatId: number,
-    messageId: number,
-    artifacts: { kind: 'html' | 'svg' | 'mermaid'; title: string; content: string }[]
-  ): Promise<{ ok: boolean }> =>
-    ipcRenderer.invoke('artifact:record', { chatId, messageId, artifacts }),
+  vaultSync: (): Promise<{
+    synced: number
+    skipped: number
+    failed: { chatId: number; title: string; error: string }[]
+  }> => ipcRenderer.invoke('vault:sync'),
 
   onDelta: (fn: (p: { chatId: number; messageId: number; text: string }) => void): (() => void) => {
     const l = (_: IpcRendererEvent, p: { chatId: number; messageId: number; text: string }): void =>
@@ -85,6 +84,16 @@ const api = {
     const l = (_: IpcRendererEvent, p: { chatId: number; message: string }): void => fn(p)
     ipcRenderer.on('chat:error', l)
     return () => ipcRenderer.removeListener('chat:error', l)
+  },
+  onVaultSyncProgress: (
+    fn: (p: { completed: number; total: number; chatTitle: string }) => void
+  ): (() => void) => {
+    const l = (
+      _: IpcRendererEvent,
+      p: { completed: number; total: number; chatTitle: string }
+    ): void => fn(p)
+    ipcRenderer.on('vault:sync-progress', l)
+    return () => ipcRenderer.removeListener('vault:sync-progress', l)
   }
 }
 contextBridge.exposeInMainWorld('axon', api)

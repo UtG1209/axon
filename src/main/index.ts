@@ -6,6 +6,8 @@ import { createAuth } from './auth'
 import { createAgent, realDeps } from './agent'
 import { registerIpc } from './ipc'
 import { ensureSectionWorkspace, sectionWorkspaceDir } from './skillManager'
+import { ensureVault } from './vault'
+import { realVaultSyncDeps } from './vaultSync'
 
 let win: BrowserWindow | null = null
 
@@ -49,6 +51,23 @@ app.whenReady().then(async () => {
   const agent = createAgent(realDeps())
   const sectionsRoot = join(dataDir, 'sections')
   const skillsRoot = join(dataDir, 'skills')
+  // Per user request (deviates from the design spec's default of
+  // ~/AssistantVault): lives inside the project repo for easy inspection
+  // while testing. app.getAppPath() returns the directory containing
+  // package.json — the project root in dev — not process.cwd(), which
+  // would vary depending on where `npm run dev` was launched from. Revisit
+  // this once the app is ever packaged for distribution, since a packaged
+  // app's getAppPath() points inside the app bundle/asar, not a repo.
+  const vaultPath = join(app.getAppPath(), 'AssistantVault')
+  try {
+    await ensureVault(vaultPath)
+  } catch (e: unknown) {
+    // Never let a vault-creation failure prevent the app from starting at all
+    // (design spec §7) — chat features don't depend on the vault existing;
+    // only "Sync to vault" would fail later, which is an acceptable, visible
+    // degradation compared to the app never opening a window.
+    console.error('ensureVault failed — vault sync unavailable this session', e)
+  }
 
   // Every section (including the migration-created Uncategorized one) needs a
   // real workspace dir before its first chat can run — the SDK session's cwd is
@@ -72,7 +91,9 @@ app.whenReady().then(async () => {
     encryptionAvailable: () => safeStorage.isEncryptionAvailable(),
     sectionsRoot,
     skillsRoot,
-    skillManagerDeps: { fetchImpl: fetch }
+    skillManagerDeps: { fetchImpl: fetch },
+    vaultPath,
+    vaultSyncDeps: realVaultSyncDeps()
   })
 
   createWindow()

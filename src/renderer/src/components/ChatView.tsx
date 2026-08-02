@@ -3,7 +3,7 @@ import { api, modelLabel, type Chat, type Message, type Section } from '../lib/a
 import { AddContextModal } from './AddContextModal'
 import { ArtifactsPane } from './artifacts/ArtifactsPane'
 import { Composer } from './Composer'
-import { deriveArtifacts, extractArtifacts } from '../lib/extractArtifacts'
+import { deriveArtifacts } from '../lib/extractArtifacts'
 import { MessageList } from './MessageList'
 import { ModelPicker } from './ModelPicker'
 
@@ -75,8 +75,6 @@ export function ChatView({
    * fresh chat both see chatId === null and create two chats.
    */
   const sendingRef = useRef(false)
-  /** Mirrors `transcript` synchronously so onDone can read "artifacts so far in this chat" without needing the setState updater's `prev` — see the fix note on the artifactRecord StrictMode/navigation bug in the final review. */
-  const transcriptRef = useRef(transcript)
 
   const draftKey = chatId ?? NEW_CHAT
   const draft = drafts[draftKey] ?? ''
@@ -97,10 +95,6 @@ export function ChatView({
   const updateMessages = useCallback((cid: number, fn: (prev: Message[]) => Message[]) => {
     setTranscript((t) => (t.chatId === cid ? { chatId: cid, messages: fn(t.messages) } : t))
   }, [])
-
-  useEffect(() => {
-    transcriptRef.current = transcript
-  }, [transcript])
 
   // --- transcript loading -------------------------------------------------
   useEffect(() => {
@@ -136,28 +130,6 @@ export function ChatView({
         return next
       })
       const placeholder = placeholderRef.current[cid] ?? null
-      // Read from the ref, not the updater's `prev`: this must run as a plain
-      // side effect of the onDone event, never inside the setTranscript
-      // updater — StrictMode double-invokes updaters in dev (would double-
-      // write every artifact), and the updater's chatId guard would silently
-      // skip this entirely if the user navigated to a different chat before
-      // the stream settled. Every OTHER message in this chat, regardless of
-      // whether the settling one is currently keyed by its placeholder id or
-      // its real one, gives the correct "how many artifacts precede this
-      // message" count for numbering this message's own artifacts.
-      const currentMessages =
-        transcriptRef.current.chatId === cid ? transcriptRef.current.messages : []
-      const others = currentMessages.filter((m) => m.id !== messageId && m.id !== placeholder)
-      const found = extractArtifacts(content, deriveArtifacts(others).length)
-      if (found.length > 0) {
-        void api.artifactRecord(cid, messageId, found).catch((e: unknown) => {
-          // Best-effort (design spec §8): the in-memory pane already shows
-          // this artifact via the `artifacts` derived value elsewhere — losing
-          // the durable row just means Phase 5's future export won't see it,
-          // never fatal to the chat turn itself.
-          console.error('artifact:record failed', e)
-        })
-      }
       updateMessages(cid, (prev) => settleMessage(prev, cid, messageId, content, placeholder))
       delete placeholderRef.current[cid]
       void refreshChats()

@@ -3,6 +3,8 @@ import type { Store, ToolPolicy } from './store'
 import type { Auth } from './auth'
 import type { Agent } from './agent'
 import { computeToolAccess } from './toolPolicy'
+import { deleteChatVaultFiles } from './vault'
+import { syncChat, type VaultSyncDeps } from './vaultSync'
 import {
   installSkill,
   sectionWorkspaceDir,
@@ -32,6 +34,8 @@ export function registerIpc(deps: {
   sectionsRoot: string
   skillsRoot: string
   skillManagerDeps: SkillManagerDeps
+  vaultPath: string
+  vaultSyncDeps: VaultSyncDeps
 }): void {
   const {
     ipcMain,
@@ -42,7 +46,9 @@ export function registerIpc(deps: {
     encryptionAvailable,
     sectionsRoot,
     skillsRoot,
-    skillManagerDeps
+    skillManagerDeps,
+    vaultPath,
+    vaultSyncDeps
   } = deps
 
   // The window can be closed mid-stream, after which getWebContents() or send()
@@ -182,26 +188,9 @@ export function registerIpc(deps: {
   )
   ipcMain.handle('chat:list', (_e, sectionId?: number) => store.listChats(sectionId))
   ipcMain.handle('chat:messages', (_e, chatId: number) => store.getMessages(chatId))
-  ipcMain.handle(
-    'artifact:record',
-    (
-      _e,
-      {
-        chatId,
-        messageId,
-        artifacts
-      }: {
-        chatId: number
-        messageId: number
-        artifacts: { kind: 'html' | 'svg' | 'mermaid'; title: string; content: string }[]
-      }
-    ) => {
-      store.recordArtifacts(chatId, messageId, artifacts)
-      return { ok: true }
-    }
-  )
-  ipcMain.handle('chat:delete', (_e, chatId: number) => {
+  ipcMain.handle('chat:delete', async (_e, chatId: number) => {
     if (inFlight.has(chatId)) return { ok: false, error: 'busy' }
+    const existing = store.getChat(chatId)
     try {
       store.deleteChat(chatId)
     } catch (e: unknown) {
@@ -212,7 +201,42 @@ export function registerIpc(deps: {
       const message = e instanceof Error ? e.message : String(e)
       return { ok: false, error: message }
     }
+    if (existing?.vaultNotePath) {
+      // Awaited (not fire-and-forget) so the caller can rely on cleanup being
+      // done by the time chat:delete resolves. Still best-effort: a failure
+      // here is swallowed, same "vault moved/deleted" tolerance as everywhere
+      // else vault files are touched (design spec §6/§7) — the chat is
+      // already gone from SQLite regardless of whether this succeeds.
+      await deleteChatVaultFiles(vaultPath, existing.vaultNotePath).catch(() => {})
+    }
     return { ok: true }
+  })
+
+  ipcMain.handle('vault:sync', async () => {
+    const token = auth.getToken()
+    if (!token) return { synced: 0, skipped: 0, failed: [] }
+    const needing = store.listChatsNeedingVaultSync()
+    const allChats = store.listChats()
+    const total = needing.length
+    let synced = 0
+    const failed: { chatId: number; title: string; error: string }[] = []
+    let completed = 0
+    for (const chat of needing) {
+      const section = store.getSection(chat.sectionId)
+      if (!section) {
+        failed.push({ chatId: chat.id, title: chat.title, error: 'section-not-found' })
+        completed += 1
+        safeSend('vault:sync-progress', { completed, total, chatTitle: chat.title })
+        continue
+      }
+      const messages = store.getMessages(chat.id)
+      const result = await syncChat(chat, section, messages, vaultPath, token, store, vaultSyncDeps)
+      if (result.ok) synced += 1
+      else failed.push({ chatId: chat.id, title: chat.title, error: result.error })
+      completed += 1
+      safeSend('vault:sync-progress', { completed, total, chatTitle: chat.title })
+    }
+    return { synced, skipped: allChats.length - needing.length, failed }
   })
 
   ipcMain.handle('chat:send', async (_e, { chatId, text }: { chatId: number; text: string }) => {

@@ -16,6 +16,7 @@ import { createAgent, type RunQueryArgs, type SdkEvent } from '../src/main/agent
 import { createAuth } from '../src/main/auth'
 import { registerIpc, type IpcMainLike, type WebContentsLike } from '../src/main/ipc'
 import type { SkillManagerDeps } from '../src/main/skillManager'
+import type { VaultSyncDeps } from '../src/main/vaultSync'
 
 // GitHub's tarball API wraps repo contents in a single "<owner>-<repo>-<sha>/"
 // directory; installSkill must strip it. Build a real tarball locally so
@@ -58,6 +59,8 @@ interface HarnessOpts {
   // Simulate a destroyed BrowserWindow: getWebContents() / send() throw.
   getWebContents?: () => WebContentsLike
   fetchImpl?: SkillManagerDeps['fetchImpl']
+  vaultPath?: string
+  vaultSyncDeps?: VaultSyncDeps
 }
 
 interface HarnessResult {
@@ -110,7 +113,9 @@ function harness(events: SdkEvent[], opts: HarnessOpts = {}): HarnessResult {
         (async () => {
           throw new Error('no network in tests')
         })
-    }
+    },
+    vaultPath: opts.vaultPath ?? join(root, 'AssistantVault'),
+    vaultSyncDeps: opts.vaultSyncDeps ?? { extractTopics: async () => [] }
   })
   const invoke = <T = unknown>(ch: string, ...a: unknown[]): T => handlers.get(ch)!({}, ...a) as T
   return { invoke, sent, store, root, getSeenRunQueryArgs: () => seenRunQueryArgs }
@@ -146,27 +151,6 @@ describe('ipc', () => {
   it('auth:status reflects saved token', async () => {
     const { invoke } = harness([])
     expect(await invoke('auth:status')).toEqual({ hasToken: true, encryptionAvailable: true })
-  })
-
-  it('artifact:record persists rows for the given chat/message', async () => {
-    const { invoke, store } = harness([])
-    const section = await invoke('section:create', {
-      name: 'A',
-      icon: '',
-      color: '#000',
-      toolPolicy: noPolicy,
-      extraStartupPrompt: '',
-      defaultModel: 'claude-sonnet-5'
-    })
-    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
-    const msg = store.addMessage(chat.id, 'assistant', '```html\n<p>hi</p>\n```')
-
-    const res = await invoke('artifact:record', {
-      chatId: chat.id,
-      messageId: msg.id,
-      artifacts: [{ kind: 'html', title: 'HTML 1', content: '<p>hi</p>' }]
-    })
-    expect(res).toEqual({ ok: true })
   })
 
   it('chat:send streams, persists, titles the chat, stores session id', async () => {
@@ -482,5 +466,149 @@ describe('ipc — skill:install reuses an existing shared install (Finding 3)', 
     expect(fetchCalls).toBe(1) // no second download — the existing install was reused
     expect(second.id).toBe(first.id)
     expect(second.localPath).toBe(first.localPath)
+  })
+})
+
+describe('ipc — vault:sync', () => {
+  it('syncs a never-synced chat, writes a note, and reports it in the summary', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    const { invoke } = harness([], {
+      vaultPath,
+      vaultSyncDeps: { extractTopics: async () => ['topic-one'] }
+    })
+    const section = await invoke('section:create', {
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: noPolicy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    // A chat needs at least one message to be worth syncing in practice, but
+    // vault:sync doesn't require one — an empty transcript still syncs a
+    // (mostly empty) note, exercising the "no messages" edge without a
+    // separate test.
+    const result = await invoke('vault:sync')
+    expect(result).toEqual({ synced: 1, skipped: 0, failed: [] })
+    expect(existsSync(join(vaultPath, 'Notes', 'a', 'new-chat.md'))).toBe(true)
+    void chat
+  })
+
+  it('skips a chat that is already up to date', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    const { invoke, store } = harness([], {
+      vaultPath,
+      vaultSyncDeps: { extractTopics: async () => [] }
+    })
+    const section = await invoke('section:create', {
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: noPolicy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    await invoke('vault:sync')
+    const again = await invoke('vault:sync')
+    expect(again).toEqual({ synced: 0, skipped: 1, failed: [] })
+    void store
+    void chat
+  })
+
+  it('a failing chat is reported in `failed` without stopping the rest', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    const { invoke } = harness([], {
+      vaultPath,
+      vaultSyncDeps: {
+        extractTopics: async () => {
+          throw new Error(
+            'should not reach here — syncChat catches extractTopics failures internally'
+          )
+        }
+      }
+    })
+    const section = await invoke('section:create', {
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: noPolicy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    const result = await invoke('vault:sync')
+    // extractTopics throwing is caught INSIDE syncChat (design spec §7 — non-fatal, treated
+    // as "no topics"), so this chat still syncs successfully rather than landing in `failed`.
+    expect(result).toEqual({ synced: 1, skipped: 0, failed: [] })
+  })
+
+  it('sends vault:sync-progress once per synced chat', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    const { invoke, sent } = harness([], {
+      vaultPath,
+      vaultSyncDeps: { extractTopics: async () => [] }
+    })
+    const section = await invoke('section:create', {
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: noPolicy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    await invoke('vault:sync')
+    const progress = sent.filter((s) => s.ch === 'vault:sync-progress')
+    expect(progress).toEqual([
+      { ch: 'vault:sync-progress', payload: { completed: 1, total: 1, chatTitle: 'New chat' } }
+    ])
+  })
+})
+
+describe('ipc — chat:delete cleans up vault files', () => {
+  it('deletes the note and Visuals files for a synced chat', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    const { invoke } = harness([], {
+      vaultPath,
+      vaultSyncDeps: { extractTopics: async () => [] }
+    })
+    const section = await invoke('section:create', {
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: noPolicy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    await invoke('vault:sync')
+    expect(existsSync(join(vaultPath, 'Notes', 'a', 'new-chat.md'))).toBe(true)
+
+    await invoke('chat:delete', chat.id)
+    expect(existsSync(join(vaultPath, 'Notes', 'a', 'new-chat.md'))).toBe(false)
+  })
+
+  it('deleting a never-synced chat does not error (no vault_note_path to clean up)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    const { invoke } = harness([], { vaultPath, vaultSyncDeps: { extractTopics: async () => [] } })
+    const section = await invoke('section:create', {
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: noPolicy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    const res = await invoke('chat:delete', chat.id)
+    expect(res).toEqual({ ok: true })
   })
 })

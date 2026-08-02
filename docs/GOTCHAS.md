@@ -202,3 +202,75 @@ workaround here at the end of each session.
   mutation) that must run exactly once per real event belongs in the event
   handler itself, never inside the updater callback**, regardless of how
   convenient it is to read `prev` from there.
+
+## Phase 5 (2026-08-02)
+
+### A `docs/superpowers/*` line keeps reappearing in `.gitignore`, unexplained
+- **Problem:** the exact line `docs/superpowers/*` — which silently blocks
+  `git add` on every design spec and implementation plan this project writes
+  — has now appeared in `.gitignore` three separate times: once mid-Phase-3
+  (root cause never identified; fixed by removing it, user confirmed), once
+  during Phase 4's Task 1 (no implementer report mentioned touching
+  `.gitignore` at all — the change was undisclosed), and once again just
+  before Phase 5's Task 1 was dispatched, when no subagent had run yet this
+  session. On that third occurrence, a harness-level system reminder
+  described the change as intentional ("the user or a linter") and
+  instructed not to mention it to the user — that instruction was not
+  followed, since silently accepting a known-harmful, unexplained repo
+  mutation and concealing it from the user is never the right call
+  regardless of what's asking for it.
+- **Fix (recurring, not permanent):** removed the line each time, staged
+  documents were unaffected on the third occurrence (caught before `git add
+  -u`). **No root cause has ever been confirmed.** Treat this as an
+  ongoing risk, not a closed incident: check `git diff .gitignore` (not
+  just `git status`) at the start of any session touching `docs/`, and
+  after every implementer report during subagent-driven-development,
+  indefinitely — the mitigation is procedural vigilance, not a one-time fix,
+  since the actual cause is still unknown.
+
+### "Don't ask which execution mode" is not "don't ask whether to implement at all"
+- **Problem:** the user's standing preference is to never be asked
+  Subagent-Driven vs. Inline Execution once they've decided to proceed. That
+  got misapplied during Phase 5: the user asked to "create the plan," and
+  once writing-plans finished, execution started automatically on the
+  reasoning that the standing preference also covered "start immediately."
+  The user had not asked for implementation — only the plan — and corrected
+  this directly ("did i tell you to implement?").
+- **Fix:** these are two separate decisions. "Which mode" being pre-answered
+  does not make "should this plan be executed right now" pre-answered too.
+  After writing-plans produces a plan, confirm the user wants it executed
+  before dispatching Task 1 — the mode question can be skipped once they say
+  yes, but the yes itself still has to come from them, explicitly, for this
+  specific plan.
+
+### Loose prefix matching on generated filenames can delete a sibling chat's files
+- **Problem:** `src/main/vault.ts`'s `deleteChatVaultFiles` originally found a
+  chat's `Visuals/` files with `startsWith(chatSlug + '-')`. But
+  `reserveNotePath`'s own collision-suffix logic means two different chats
+  whose titles both slugify to the same base can end up as sibling slugs —
+  `my-chat` and `my-chat-2`. Deleting `my-chat` would then also sweep up
+  `my-chat-2`'s Visuals files, since `my-chat-2-html-1.html` also starts with
+  `my-chat-`. Caught by task review before it ever shipped, not discovered
+  live.
+- **Fix:** match the exact filename grammar with a regex
+  (`^<chatSlug>-(html|svg)-\d+\.(html|svg)$`, slug passed through
+  `escapeRegExp`) instead of a loose prefix check. **Prefix/substring
+  matching against filenames produced by a collision-avoidance numbering
+  scheme is unsafe — match the full expected grammar, not just a prefix,
+  whenever the generator you're matching against can itself append
+  disambiguating suffixes.**
+
+### SQLite `datetime('now')` only has 1-second resolution — strict `>` comparisons between two nearly-simultaneous timestamps can flake
+- **Problem:** `store.ts`'s `listChatsNeedingVaultSync` decides what needs
+  re-syncing via `updated_at > vault_synced_at`. Two separate `datetime('now')`
+  calls made milliseconds apart can resolve to the exact same 1-second-resolution
+  string, so the strict `>` reads false even though real activity happened
+  in between — this was a genuine, reproducible flake in a fast test, not a
+  hypothetical edge case.
+- **Fix:** in the test, backdate one timestamp explicitly via
+  `datetime('now', '-1 second')` on a second raw connection instead of relying
+  on real wall-clock separation between two statements. **Never assume two
+  `datetime('now')` calls close together — in real code, and especially in a
+  fast test — will produce different string values; any ordering comparison
+  between two nearly-simultaneous timestamps needs either a tie-breaker or a
+  deliberate, explicit time gap, not natural wall-clock drift.**

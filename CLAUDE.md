@@ -19,6 +19,8 @@ Phase 3 design + plan: `docs/superpowers/specs/2026-08-01-axon-phase3-history-de
 `docs/superpowers/plans/2026-08-01-axon-phase3-history.md`
 Phase 4 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase4-artifacts-design.md`,
 `docs/superpowers/plans/2026-08-02-axon-phase4-artifacts.md`
+Phase 5 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase5-vault-design.md`,
+`docs/superpowers/plans/2026-08-02-axon-phase5-vault.md`
 
 ## Status
 
@@ -41,10 +43,22 @@ Phase 4 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase4-artifacts-
   History. See HANDOFF.md for the full picture, including two hotfixes
   found only by live testing (a delete-chat foreign-key bug, and the model
   needing explicit system-prompt guidance to use fenced blocks at all).
-- **Phase 5 — next:** Obsidian vault (create, sync chats as wikilinked notes,
-  export artifacts/PDFs).
-- Later phases: brain graph, starter sections + custom skills, Internship
-  Tracker panel (see spec §11).
+- **Phase 5 — DONE, pending user's manual verification**: an Obsidian vault
+  auto-created at `~/AssistantVault` on startup (never blocks app launch even
+  if creation fails — logged, not fatal). A "Sync to vault" button in the
+  sidebar writes every changed chat as a markdown note (frontmatter +
+  transcript + `[[wikilinks]]` from a one-shot Haiku topic-extraction call);
+  html/svg artifacts export as real files under `Visuals/`, mermaid diagrams
+  embed as native ` ```mermaid ` fences (no server-side rendering — Obsidian
+  renders those itself). Deleting a chat deletes its vault note and artifact
+  files too. Removed Phase 4's `artifacts` table entirely — confirmed unused
+  by two phases running. See HANDOFF.md for the full picture, including a
+  startup-crash bug (unguarded `ensureVault`) caught only by final
+  whole-branch review, not any single task's diff.
+- **Phase 6 — next:** Brain graph (interactive force-directed graph of the
+  vault, search-to-highlight, topic filtering).
+- Later phases: starter sections + custom skills, Internship Tracker panel
+  (see spec §11).
 
 ## Tech Stack
 
@@ -61,20 +75,23 @@ Phase 4 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase4-artifacts-
 ## Structure
 
 ```
-src/main/       index.ts (wiring) · agent.ts (SDK adapter, per-section policy,
-                artifact-format system-prompt instruction) · auth.ts ·
-                ipc.ts · store.ts (sections/skills/chats/artifacts) ·
-                toolPolicy.ts (policy → SDK tool lists) · skillManager.ts
-                (install/symlink pipeline)
+src/main/       index.ts (wiring, ensureVault at startup) · agent.ts (SDK
+                adapter, per-section policy, artifact-format system-prompt
+                instruction) · auth.ts · ipc.ts · store.ts (sections/skills/
+                chats — no artifacts table, removed Phase 5) · toolPolicy.ts
+                (policy → SDK tool lists) · skillManager.ts (install/symlink
+                pipeline) · vault.ts (vault dir/note-path/cleanup) ·
+                vaultSync.ts (note formatting, topic extraction, syncChat)
 src/preload/    index.ts (contextBridge → window.axon, typed) + index.d.ts
-src/renderer/   src/App.tsx · components/ (AuthSetup, ChatSidebar, ChatView,
-                MessageList, Composer, ModelPicker, SectionBuilder,
-                HistoryScreen, AddContextModal, artifacts/ (ArtifactsPane,
-                ArtifactFrame, MermaidDiagram)) · lib/ (api.ts,
-                chatGrouping.ts, formatContext.ts, useAllChats.ts,
-                extractArtifacts.ts) · theme.css (design tokens)
+src/renderer/   src/App.tsx · components/ (AuthSetup, ChatSidebar — now owns
+                the Sync-to-vault button, ChatView, MessageList, Composer,
+                ModelPicker, SectionBuilder, HistoryScreen, AddContextModal,
+                artifacts/ (ArtifactsPane, ArtifactFrame, MermaidDiagram)) ·
+                lib/ (api.ts, chatGrouping.ts, formatContext.ts,
+                useAllChats.ts, extractArtifacts.ts) · theme.css (tokens)
 tests/          store / auth / agent / ipc / toolPolicy / skillManager /
-                chatGrouping / formatContext / extractArtifacts unit tests
+                chatGrouping / formatContext / extractArtifacts / vault /
+                vaultSync unit tests
 docs/superpowers/  specs/ and plans/
 .superpowers/   SDD execution ledgers (git-ignored)
 ```

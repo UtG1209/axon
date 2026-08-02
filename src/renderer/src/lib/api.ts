@@ -53,6 +53,8 @@ export interface Chat {
   model: string
   createdAt: string
   updatedAt: string
+  vaultSyncedAt: string | null
+  vaultNotePath: string | null
 }
 
 export interface Message {

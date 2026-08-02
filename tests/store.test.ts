@@ -213,8 +213,27 @@ describe('section-scoped chats', () => {
     expect(store.listChats(s.id)).toEqual([])
     expect(store.getMessages(chat.id)).toEqual([])
   })
+})
 
-  it('deletes a chat that has recorded artifacts without throwing a foreign key error', () => {
+describe('vault sync tracking', () => {
+  it('getChat returns null for a missing id, and the full row (including new nullable vault fields) once one exists', () => {
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    expect(store.getChat(999)).toBeNull()
+    const s = store.createSection({
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = store.createChat('claude-sonnet-5', s.id)
+    expect(store.getChat(chat.id)).toEqual(
+      expect.objectContaining({ id: chat.id, vaultSyncedAt: null, vaultNotePath: null })
+    )
+  })
+
+  it('setChatVaultSync records the note path and a non-null synced timestamp', () => {
     const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
     const s = store.createSection({
       name: 'A',
@@ -225,12 +244,80 @@ describe('section-scoped chats', () => {
       defaultModel: 'claude-sonnet-5'
     })
     const chat = store.createChat('claude-sonnet-5', s.id)
-    const msg = store.addMessage(chat.id, 'assistant', '```html\n<p>hi</p>\n```')
-    store.recordArtifacts(chat.id, msg.id, [
-      { kind: 'html', title: 'HTML 1', content: '<p>hi</p>' }
-    ])
-    expect(() => store.deleteChat(chat.id)).not.toThrow()
-    expect(store.listChats(s.id)).toEqual([])
+    store.setChatVaultSync(chat.id, 'Notes/a/my-chat.md')
+    const updated = store.getChat(chat.id)!
+    expect(updated.vaultNotePath).toBe('Notes/a/my-chat.md')
+    expect(updated.vaultSyncedAt).not.toBeNull()
+  })
+
+  it('listChatsNeedingVaultSync includes never-synced chats and excludes up-to-date ones', () => {
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const s = store.createSection({
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const neverSynced = store.createChat('claude-sonnet-5', s.id)
+    const upToDate = store.createChat('claude-sonnet-5', s.id)
+    store.setChatVaultSync(upToDate.id, 'Notes/a/up-to-date.md')
+
+    const needing = store.listChatsNeedingVaultSync().map((c) => c.id)
+    expect(needing).toContain(neverSynced.id)
+    expect(needing).not.toContain(upToDate.id)
+  })
+
+  it('listChatsNeedingVaultSync includes a chat again once it gets a new message after being synced', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'axon-')), 'axon.db')
+    const s = createStore(file)
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const section = s.createSection({
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = s.createChat('claude-sonnet-5', section.id)
+    s.setChatVaultSync(chat.id, 'Notes/a/my-chat.md')
+
+    // Force vault_synced_at and updated_at strictly into the past relative to
+    // SQLite's second-resolution datetime('now') — without this, setChatVaultSync
+    // and the addMessage below can both land on the identical second in a fast
+    // test run, making updated_at > vault_synced_at false even though a real
+    // new message was added. Reaches past the Store interface via a second
+    // connection to the same file, same pattern this file's migration tests
+    // already use.
+    const raw = new Database(file)
+    raw.prepare(`UPDATE chats SET vault_synced_at = datetime('now', '-1 second'), updated_at = datetime('now', '-1 second') WHERE id = ?`).run(chat.id)
+    raw.close()
+
+    expect(s.listChatsNeedingVaultSync().map((c) => c.id)).not.toContain(chat.id)
+    s.addMessage(chat.id, 'user', 'a new message')
+    expect(s.listChatsNeedingVaultSync().map((c) => c.id)).toContain(chat.id)
+    s.close()
+  })
+})
+
+describe('migration: artifacts table removed', () => {
+  it('a fresh database has no artifacts table, and an old one with it gets it dropped', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'axon-')), 'axon.db')
+    const legacy = new Database(file)
+    legacy.exec(`CREATE TABLE artifacts (id INTEGER PRIMARY KEY, chat_id INTEGER, content TEXT)`)
+    legacy.close()
+
+    const migrated = createStore(file)
+    migrated.close()
+
+    const raw = new Database(file)
+    const tables = raw
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='artifacts'`)
+      .all()
+    raw.close()
+    expect(tables).toEqual([])
   })
 })
 
@@ -360,89 +447,3 @@ describe('migration from a pre-Phase-2 database', () => {
   })
 })
 
-describe('artifacts', () => {
-  it('records artifacts for a message, persisted with their chat/message ids', () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'axon-')), 'axon.db')
-    const s = createStore(file)
-    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
-    const section = s.createSection({
-      name: 'Paper Summarizer',
-      icon: '',
-      color: '#000',
-      toolPolicy: policy,
-      extraStartupPrompt: '',
-      defaultModel: 'claude-sonnet-5'
-    })
-    const chat = s.createChat('claude-sonnet-5', section.id)
-    const msg = s.addMessage(chat.id, 'assistant', '```html\n<p>hi</p>\n```')
-
-    s.recordArtifacts(chat.id, msg.id, [{ kind: 'html', title: 'HTML 1', content: '<p>hi</p>' }])
-    s.close()
-
-    const raw = new Database(file)
-    const rows = raw
-      .prepare(`SELECT chat_id, message_id, kind, title, content FROM artifacts`)
-      .all() as Array<{
-      chat_id: number
-      message_id: number
-      kind: string
-      title: string
-      content: string
-    }>
-    raw.close()
-    expect(rows).toEqual([
-      { chat_id: chat.id, message_id: msg.id, kind: 'html', title: 'HTML 1', content: '<p>hi</p>' }
-    ])
-  })
-
-  it('records multiple artifacts for the same message in order', () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'axon-')), 'axon.db')
-    const s = createStore(file)
-    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
-    const section = s.createSection({
-      name: 'A',
-      icon: '',
-      color: '#000',
-      toolPolicy: policy,
-      extraStartupPrompt: '',
-      defaultModel: 'claude-sonnet-5'
-    })
-    const chat = s.createChat('claude-sonnet-5', section.id)
-    const msg = s.addMessage(chat.id, 'assistant', 'two artifacts')
-    s.recordArtifacts(chat.id, msg.id, [
-      { kind: 'mermaid', title: 'Diagram 1', content: 'graph TD; A-->B;' },
-      { kind: 'svg', title: 'SVG 2', content: '<svg/>' }
-    ])
-    s.close()
-
-    const raw = new Database(file)
-    const titles = (
-      raw.prepare(`SELECT title FROM artifacts ORDER BY id ASC`).all() as Array<{ title: string }>
-    ).map((r) => r.title)
-    raw.close()
-    expect(titles).toEqual(['Diagram 1', 'SVG 2'])
-  })
-
-  it('recordArtifacts with an empty array is a no-op', () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'axon-')), 'axon.db')
-    const s = createStore(file)
-    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
-    const section = s.createSection({
-      name: 'A',
-      icon: '',
-      color: '#000',
-      toolPolicy: policy,
-      extraStartupPrompt: '',
-      defaultModel: 'claude-sonnet-5'
-    })
-    const chat = s.createChat('claude-sonnet-5', section.id)
-    const msg = s.addMessage(chat.id, 'assistant', 'no artifacts here')
-    s.recordArtifacts(chat.id, msg.id, [])
-    s.close()
-
-    const raw = new Database(file)
-    const count = (raw.prepare(`SELECT COUNT(*) as c FROM artifacts`).get() as { c: number }).c
-    raw.close()
-    expect(count).toBe(0)
-  })
-})
