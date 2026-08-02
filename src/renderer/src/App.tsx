@@ -76,8 +76,18 @@ function App(): React.JSX.Element {
 
   const onDeleteChat = useCallback(
     async (chatId: number) => {
-      const res = await api.chatDelete(chatId)
-      if (!res.ok) return
+      try {
+        const res = await api.chatDelete(chatId)
+        if (!res.ok) {
+          console.error('chat:delete refused', res.error ?? 'unknown reason')
+          return
+        }
+      } catch (e: unknown) {
+        // ipcRenderer.invoke rejects on any main-process throw — never let
+        // that vanish as an unhandled rejection (see GOTCHAS.md).
+        console.error('chat:delete failed', e)
+        return
+      }
       if (activeChatId === chatId) setActiveChatId(null)
       if (activeSectionId !== null) void refreshChats(activeSectionId)
     },

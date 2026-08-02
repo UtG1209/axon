@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, modelLabel, type Chat, type Message, type Section } from '../lib/api'
 import { AddContextModal } from './AddContextModal'
+import { ArtifactsPane } from './artifacts/ArtifactsPane'
 import { Composer } from './Composer'
+import { deriveArtifacts, extractArtifacts } from '../lib/extractArtifacts'
 import { MessageList } from './MessageList'
 import { ModelPicker } from './ModelPicker'
 
@@ -49,6 +51,9 @@ export function ChatView({
   const [streaming, setStreaming] = useState<Record<number, number>>({})
   const [errors, setErrors] = useState<Record<number, string>>({})
   const [busyHint, setBusyHint] = useState(false)
+  /** chatId -> true once the user has explicitly collapsed the pane for that chat */
+  const [paneCollapsed, setPaneCollapsed] = useState<Record<number, boolean>>({})
+  const [jumpToTitle, setJumpToTitle] = useState<{ title: string; requestId: number } | null>(null)
 
   // Set when this view creates a chat, so the load effect does not race the
   // optimistic messages by re-reading an empty table.
@@ -63,11 +68,15 @@ export function ChatView({
    * adoption must name the exact row this turn is responsible for.
    */
   const placeholderRef = useRef<Record<number, number>>({})
+  /** Bumped on every artifact-chip click so a repeat click of the same title still forces a jump (see onArtifactChipClick). */
+  const jumpRequestIdRef = useRef(0)
   /**
    * Held across the chat:create round-trip. Without it two fast Enters on a
    * fresh chat both see chatId === null and create two chats.
    */
   const sendingRef = useRef(false)
+  /** Mirrors `transcript` synchronously so onDone can read "artifacts so far in this chat" without needing the setState updater's `prev` — see the fix note on the artifactRecord StrictMode/navigation bug in the final review. */
+  const transcriptRef = useRef(transcript)
 
   const draftKey = chatId ?? NEW_CHAT
   const draft = drafts[draftKey] ?? ''
@@ -76,6 +85,8 @@ export function ChatView({
   const error = chatId !== null ? (errors[chatId] ?? null) : null
   const messages = transcript.chatId === chatId ? transcript.messages : []
   const loading = chatId !== null && transcript.chatId !== chatId
+  const artifacts = deriveArtifacts(messages)
+  const paneVisible = artifacts.length > 0 && !(chatId !== null && paneCollapsed[chatId])
 
   const setDraft = useCallback(
     (v: string) => setDrafts((d) => ({ ...d, [draftKey]: v })),
@@ -86,6 +97,10 @@ export function ChatView({
   const updateMessages = useCallback((cid: number, fn: (prev: Message[]) => Message[]) => {
     setTranscript((t) => (t.chatId === cid ? { chatId: cid, messages: fn(t.messages) } : t))
   }, [])
+
+  useEffect(() => {
+    transcriptRef.current = transcript
+  }, [transcript])
 
   // --- transcript loading -------------------------------------------------
   useEffect(() => {
@@ -121,6 +136,28 @@ export function ChatView({
         return next
       })
       const placeholder = placeholderRef.current[cid] ?? null
+      // Read from the ref, not the updater's `prev`: this must run as a plain
+      // side effect of the onDone event, never inside the setTranscript
+      // updater — StrictMode double-invokes updaters in dev (would double-
+      // write every artifact), and the updater's chatId guard would silently
+      // skip this entirely if the user navigated to a different chat before
+      // the stream settled. Every OTHER message in this chat, regardless of
+      // whether the settling one is currently keyed by its placeholder id or
+      // its real one, gives the correct "how many artifacts precede this
+      // message" count for numbering this message's own artifacts.
+      const currentMessages =
+        transcriptRef.current.chatId === cid ? transcriptRef.current.messages : []
+      const others = currentMessages.filter((m) => m.id !== messageId && m.id !== placeholder)
+      const found = extractArtifacts(content, deriveArtifacts(others).length)
+      if (found.length > 0) {
+        void api.artifactRecord(cid, messageId, found).catch((e: unknown) => {
+          // Best-effort (design spec §8): the in-memory pane already shows
+          // this artifact via the `artifacts` derived value elsewhere — losing
+          // the durable row just means Phase 5's future export won't see it,
+          // never fatal to the chat turn itself.
+          console.error('artifact:record failed', e)
+        })
+      }
       updateMessages(cid, (prev) => settleMessage(prev, cid, messageId, content, placeholder))
       delete placeholderRef.current[cid]
       void refreshChats()
@@ -289,6 +326,26 @@ export function ChatView({
     })
   }, [chatId])
 
+  // Toggles the pane's collapsed state for the active chat. Reused both by the
+  // pane's own "✕" and the header "Artifacts (N)" button — the "✕" is only
+  // ever rendered/clickable while the pane is visible (i.e. not collapsed), so
+  // toggling from "visible" always collapses there, preserving its old
+  // always-collapse behavior.
+  const onCollapsePane = useCallback(() => {
+    if (chatId === null) return
+    setPaneCollapsed((c) => ({ ...c, [chatId]: !(c[chatId] ?? false) }))
+  }, [chatId])
+
+  const onArtifactChipClick = useCallback(
+    (title: string) => {
+      if (chatId === null) return
+      setPaneCollapsed((c) => ({ ...c, [chatId]: false }))
+      jumpRequestIdRef.current += 1
+      setJumpToTitle({ title, requestId: jumpRequestIdRef.current })
+    },
+    [chatId]
+  )
+
   const unstarted = chatId === null || (!loading && messages.length === 0)
   // The model is fixed the moment the chat row exists, so the picker is offered
   // only while there is no chat yet — an empty existing chat already has one.
@@ -296,72 +353,97 @@ export function ChatView({
   const activeModel = chat?.model ?? model
 
   return (
-    <main className="flex h-screen min-w-0 flex-1 flex-col bg-surface">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-8">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4">
-          <h1 className="truncate font-display text-base font-medium tracking-tight text-primary">
-            {chat?.title ?? 'New chat'}
-          </h1>
-          <span className="shrink-0 font-display text-2xs font-medium uppercase tracking-[0.14em] text-muted">
-            {modelLabel(activeModel)}
-          </span>
-        </div>
-      </header>
-
-      {loading ? (
-        <div className="grid flex-1 place-items-center text-sm text-muted">Loading chat…</div>
-      ) : unstarted ? (
-        <div className="grid flex-1 place-items-center px-8">
-          <div className="axon-rise max-w-sm text-center">
-            <div className="mx-auto mb-4 flex h-px w-16 items-center justify-center bg-line">
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+    <div className="flex h-screen min-w-0 flex-1">
+      <main className="flex h-screen min-w-0 flex-1 flex-col bg-surface">
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-8">
+          <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4">
+            <h1 className="truncate font-display text-base font-medium tracking-tight text-primary">
+              {chat?.title ?? 'New chat'}
+            </h1>
+            <div className="flex shrink-0 items-center gap-4">
+              <span className="font-display text-2xs font-medium uppercase tracking-[0.14em] text-muted">
+                {modelLabel(activeModel)}
+              </span>
+              {artifacts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onCollapsePane}
+                  className="font-display text-2xs font-medium uppercase tracking-[0.14em] text-muted hover:text-primary"
+                >
+                  Artifacts ({artifacts.length})
+                </button>
+              )}
             </div>
-            <p className="font-display text-lg font-medium tracking-tight text-primary">
-              Start a conversation
-            </p>
-            <p className="mt-1.5 text-sm text-muted">
-              {showPicker
-                ? 'Pick a model, then type below. The model is fixed once the chat starts.'
-                : `This chat runs on ${modelLabel(activeModel)}. Type below to start it.`}
-            </p>
           </div>
-        </div>
-      ) : (
-        <MessageList messages={messages} streamingId={streamingId} />
-      )}
+        </header>
 
-      <Composer
-        value={draft}
-        onChange={setDraft}
-        onSubmit={onSubmit}
-        streaming={isStreaming}
-        busyHint={busyHint}
-        error={error}
-        onRetry={onRetry}
-        onDismissError={dismissError}
-        leading={
-          showPicker ? (
-            <>
-              <ModelPicker value={model} onChange={setModel} disabled={isStreaming} />
-              <button
-                type="button"
-                onClick={() => setAddContextOpen(true)}
-                className="font-display text-sm text-muted hover:text-primary"
-              >
-                + Add context
-              </button>
-            </>
-          ) : undefined
-        }
-      />
-      {addContextOpen && (
-        <AddContextModal
-          sections={allSections}
-          onClose={() => setAddContextOpen(false)}
-          onInsert={(block) => setDraft(draft + block)}
+        {loading ? (
+          <div className="grid flex-1 place-items-center text-sm text-muted">Loading chat…</div>
+        ) : unstarted ? (
+          <div className="grid flex-1 place-items-center px-8">
+            <div className="axon-rise max-w-sm text-center">
+              <div className="mx-auto mb-4 flex h-px w-16 items-center justify-center bg-line">
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+              </div>
+              <p className="font-display text-lg font-medium tracking-tight text-primary">
+                Start a conversation
+              </p>
+              <p className="mt-1.5 text-sm text-muted">
+                {showPicker
+                  ? 'Pick a model, then type below. The model is fixed once the chat starts.'
+                  : `This chat runs on ${modelLabel(activeModel)}. Type below to start it.`}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <MessageList
+            messages={messages}
+            streamingId={streamingId}
+            onArtifactChipClick={onArtifactChipClick}
+          />
+        )}
+
+        <Composer
+          value={draft}
+          onChange={setDraft}
+          onSubmit={onSubmit}
+          streaming={isStreaming}
+          busyHint={busyHint}
+          error={error}
+          onRetry={onRetry}
+          onDismissError={dismissError}
+          leading={
+            showPicker ? (
+              <>
+                <ModelPicker value={model} onChange={setModel} disabled={isStreaming} />
+                <button
+                  type="button"
+                  onClick={() => setAddContextOpen(true)}
+                  className="font-display text-sm text-muted hover:text-primary"
+                >
+                  + Add context
+                </button>
+              </>
+            ) : undefined
+          }
+        />
+        {addContextOpen && (
+          <AddContextModal
+            sections={allSections}
+            onClose={() => setAddContextOpen(false)}
+            onInsert={(block) => setDraft(draft + block)}
+          />
+        )}
+      </main>
+      {paneVisible && (
+        <ArtifactsPane
+          key={chatId}
+          artifacts={artifacts}
+          onCollapse={onCollapsePane}
+          jumpToTitle={jumpToTitle}
         />
       )}
-    </main>
+    </div>
   )
 }
 

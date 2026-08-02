@@ -134,3 +134,71 @@ workaround here at the end of each session.
   === 0` itself and render its own empty state; this is not something
   `MessageList` will ever do for you, by design (it's a display component,
   not a screen).
+
+## Phase 4 (2026-08-02)
+
+### Foreign keys are enforced — deleting a parent row needs children deleted first
+- **Problem:** Phase 4 added an `artifacts` table with `chat_id`/`message_id`
+  columns declared `REFERENCES chats(id)`/`REFERENCES messages(id)`. This
+  build of better-sqlite3 enforces foreign keys (unlike raw SQLite's
+  historical off-by-default), so `store.deleteChat` — which only ever
+  deleted `messages` then `chats` — started throwing
+  `SqliteError: FOREIGN KEY constraint failed` /
+  `SQLITE_CONSTRAINT_FOREIGNKEY` for any chat that had a recorded artifact.
+  The `chat:delete` IPC handler had no try/catch, so the throw became a raw
+  `ipcRenderer.invoke` rejection with zero renderer-side handling — the
+  delete button just silently did nothing. Six task reviews, a final
+  whole-branch review, and a fix-wave re-review all missed this; only found
+  because the user tried to delete a real chat with a real artifact.
+- **Fix:** `deleteChat` now deletes `artifacts WHERE chat_id = ?` before
+  `messages`/`chats`. Also hardened `chat:delete`'s IPC handler with a
+  try/catch (defense in depth) and `App.tsx`'s `onDeleteChat` with proper
+  error handling (it had none at all before). **Never assume foreign keys
+  are unenforced in this project's SQLite** — any new table with a `REFERENCES`
+  column needs its parent's delete path updated in the same change, and it's
+  worth a dedicated test (`tests/store.test.ts` now has one:
+  "deletes a chat that has recorded artifacts without throwing").
+
+### A model given no format instruction will invent its own artifact syntax
+- **Problem:** Phase 4's artifact detection (`extractArtifacts.ts`) only
+  recognizes fenced code blocks tagged `html`/`svg`/`mermaid`. Nothing in
+  `agent.ts`'s system prompt told the model this was the expected format —
+  asked for "an artifact," the model sometimes wrapped its output in a
+  custom `<artifact id="..." type="html" title="...">...</artifact>` tag
+  instead (echoing real artifact-creation tool-call syntax it's seen in
+  training). Since Axon deliberately doesn't add `rehype-raw`, this literal
+  HTML just rendered as escaped plain text — no chip, no pane, no error,
+  just silently wrong output. Found only by the user reading a real
+  response, not by any diff-based review.
+- **Fix:** `agent.ts`'s `systemPrompt` now unconditionally includes an
+  `ARTIFACT_FORMAT_INSTRUCTION` telling the model to always use fenced
+  ` ```html `/` ```svg `/` ```mermaid ` blocks and nothing else — previously
+  `systemPrompt` was `undefined` whenever a section had no `extraStartupPrompt`
+  of its own (the common case), so most sessions got zero guidance. **Any
+  detection mechanism that depends on the model producing a specific output
+  shape needs that shape stated explicitly in the system prompt — never
+  assume the model will spontaneously converge on the format your parser
+  expects, especially when the user's own wording ("give me an artifact")
+  can nudge it toward a different, plausible-looking convention.**
+
+### React 18 StrictMode double-invokes `setState` updater functions
+- **Problem:** `main.tsx` wraps the app in `<StrictMode>`. A `ChatView.tsx`
+  effect called `api.artifactRecord(...)` (a real, non-idempotent side
+  effect — it inserts DB rows) from *inside* the function passed to
+  `setTranscript`. StrictMode deliberately double-invokes that function in
+  dev to help surface impurity, so every settled artifact-bearing message
+  wrote duplicate rows under `npm run dev` — exactly the mode all manual
+  testing runs in. The same nested placement also meant the `setTranscript`
+  updater's own guard (`t.chatId === cid`) silently skipped the call
+  entirely whenever the user navigated to a different chat before the stream
+  settled — a second, independent bug from the same misplacement.
+- **Fix:** moved the side effect out of the updater into the plain `onDone`
+  event-listener callback body (not double-invoked by StrictMode, and not
+  gated by "is this still the displayed chat"), reading the transcript state
+  it needed via a `transcriptRef` kept in sync by a small, genuinely
+  synchronous effect instead of via the updater's `prev` parameter. **A
+  function passed to `setState` must be a pure reducer of its previous
+  value — any side effect (an API call, a `console.log` you care about, a
+  mutation) that must run exactly once per real event belongs in the event
+  handler itself, never inside the updater callback**, regardless of how
+  convenient it is to read `prev` from there.

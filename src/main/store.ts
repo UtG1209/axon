@@ -79,6 +79,11 @@ export interface Store {
   getMessages(chatId: number): Message[]
   addMessage(chatId: number, role: 'user' | 'assistant', content: string): Message
   updateMessageContent(id: number, content: string): void
+  recordArtifacts(
+    chatId: number,
+    messageId: number,
+    artifacts: { kind: 'html' | 'svg' | 'mermaid'; title: string; content: string }[]
+  ): void
   setChatTitle(chatId: number, title: string): void
   setChatSessionId(chatId: number, sessionId: string): void
   getChatSessionId(chatId: number): string | null
@@ -138,6 +143,15 @@ export function createStore(dbPath: string): Store {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       chat_id INTEGER NOT NULL REFERENCES chats(id),
       role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS artifacts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id INTEGER NOT NULL REFERENCES chats(id),
+      message_id INTEGER NOT NULL REFERENCES messages(id),
+      kind TEXT NOT NULL CHECK (kind IN ('html','svg','mermaid')),
+      title TEXT NOT NULL,
       content TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -405,6 +419,11 @@ export function createStore(dbPath: string): Store {
       return (rows as ChatRow[]).map(rowToChat)
     },
     deleteChat(chatId) {
+      // artifacts.chat_id/message_id both REFERENCE chats/messages with
+      // foreign keys enforced (better-sqlite3 turns them on) — must delete
+      // child rows first or this throws SQLITE_CONSTRAINT_FOREIGNKEY for any
+      // chat that has a recorded artifact.
+      db.prepare(`DELETE FROM artifacts WHERE chat_id = ?`).run(chatId)
       db.prepare(`DELETE FROM messages WHERE chat_id = ?`).run(chatId)
       db.prepare(`DELETE FROM chats WHERE id = ?`).run(chatId)
     },
@@ -424,6 +443,13 @@ export function createStore(dbPath: string): Store {
     },
     updateMessageContent(id, content) {
       db.prepare(`UPDATE messages SET content = ? WHERE id = ?`).run(content, id)
+    },
+    recordArtifacts(chatId, messageId, artifacts) {
+      if (artifacts.length === 0) return
+      const insert = db.prepare(
+        `INSERT INTO artifacts (chat_id, message_id, kind, title, content) VALUES (?,?,?,?,?)`
+      )
+      for (const a of artifacts) insert.run(chatId, messageId, a.kind, a.title, a.content)
     },
     setChatTitle(chatId, title) {
       db.prepare(`UPDATE chats SET title = ? WHERE id = ?`).run(title, chatId)

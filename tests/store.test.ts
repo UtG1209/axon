@@ -213,6 +213,25 @@ describe('section-scoped chats', () => {
     expect(store.listChats(s.id)).toEqual([])
     expect(store.getMessages(chat.id)).toEqual([])
   })
+
+  it('deletes a chat that has recorded artifacts without throwing a foreign key error', () => {
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const s = store.createSection({
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = store.createChat('claude-sonnet-5', s.id)
+    const msg = store.addMessage(chat.id, 'assistant', '```html\n<p>hi</p>\n```')
+    store.recordArtifacts(chat.id, msg.id, [
+      { kind: 'html', title: 'HTML 1', content: '<p>hi</p>' }
+    ])
+    expect(() => store.deleteChat(chat.id)).not.toThrow()
+    expect(store.listChats(s.id)).toEqual([])
+  })
 })
 
 describe('migration from a pre-Phase-2 database', () => {
@@ -338,5 +357,92 @@ describe('migration from a pre-Phase-2 database', () => {
     const migrated = createStore(file)
     expect(migrated.getChatSessionId(legacyChatId)).toBeNull()
     migrated.close()
+  })
+})
+
+describe('artifacts', () => {
+  it('records artifacts for a message, persisted with their chat/message ids', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'axon-')), 'axon.db')
+    const s = createStore(file)
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const section = s.createSection({
+      name: 'Paper Summarizer',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = s.createChat('claude-sonnet-5', section.id)
+    const msg = s.addMessage(chat.id, 'assistant', '```html\n<p>hi</p>\n```')
+
+    s.recordArtifacts(chat.id, msg.id, [{ kind: 'html', title: 'HTML 1', content: '<p>hi</p>' }])
+    s.close()
+
+    const raw = new Database(file)
+    const rows = raw
+      .prepare(`SELECT chat_id, message_id, kind, title, content FROM artifacts`)
+      .all() as Array<{
+      chat_id: number
+      message_id: number
+      kind: string
+      title: string
+      content: string
+    }>
+    raw.close()
+    expect(rows).toEqual([
+      { chat_id: chat.id, message_id: msg.id, kind: 'html', title: 'HTML 1', content: '<p>hi</p>' }
+    ])
+  })
+
+  it('records multiple artifacts for the same message in order', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'axon-')), 'axon.db')
+    const s = createStore(file)
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const section = s.createSection({
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = s.createChat('claude-sonnet-5', section.id)
+    const msg = s.addMessage(chat.id, 'assistant', 'two artifacts')
+    s.recordArtifacts(chat.id, msg.id, [
+      { kind: 'mermaid', title: 'Diagram 1', content: 'graph TD; A-->B;' },
+      { kind: 'svg', title: 'SVG 2', content: '<svg/>' }
+    ])
+    s.close()
+
+    const raw = new Database(file)
+    const titles = (
+      raw.prepare(`SELECT title FROM artifacts ORDER BY id ASC`).all() as Array<{ title: string }>
+    ).map((r) => r.title)
+    raw.close()
+    expect(titles).toEqual(['Diagram 1', 'SVG 2'])
+  })
+
+  it('recordArtifacts with an empty array is a no-op', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'axon-')), 'axon.db')
+    const s = createStore(file)
+    const policy = { readFiles: false, writeFiles: false, runCode: false, web: false }
+    const section = s.createSection({
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: policy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = s.createChat('claude-sonnet-5', section.id)
+    const msg = s.addMessage(chat.id, 'assistant', 'no artifacts here')
+    s.recordArtifacts(chat.id, msg.id, [])
+    s.close()
+
+    const raw = new Database(file)
+    const count = (raw.prepare(`SELECT COUNT(*) as c FROM artifacts`).get() as { c: number }).c
+    raw.close()
+    expect(count).toBe(0)
   })
 })

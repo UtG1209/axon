@@ -17,6 +17,8 @@ Phase 2 design + plan: `docs/superpowers/specs/2026-08-01-axon-phase2-sections-d
 `docs/superpowers/plans/2026-08-01-axon-phase2-sections.md`
 Phase 3 design + plan: `docs/superpowers/specs/2026-08-01-axon-phase3-history-design.md`,
 `docs/superpowers/plans/2026-08-01-axon-phase3-history.md`
+Phase 4 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase4-artifacts-design.md`,
+`docs/superpowers/plans/2026-08-02-axon-phase4-artifacts.md`
 
 ## Status
 
@@ -28,14 +30,21 @@ Phase 3 design + plan: `docs/superpowers/specs/2026-08-01-axon-phase3-history-de
   lockdown), skill installer (GitHub/claudemarketplaces.com → download →
   validate → symlink, retry + crash recovery + cross-section dedup), sections
   rail + nested chat list, Section Builder, delete-chat.
-- **Phase 3 — DONE** (user-verified): History screen (browse every chat
-  across every section, read-only preview, jump back in) and "+ Add context"
-  (pull a past chat's transcript into a new chat's draft). Renderer-only —
-  no backend changes.
-- **Phase 4 — next:** Artifacts pane (live HTML/diagram rendering; also
-  closes the "chat renders plain text" gap from Phase 1).
-- Later phases: Obsidian vault sync, brain graph, starter sections + custom
-  skills, Internship Tracker panel (see spec §11).
+- **Phase 3 — DONE** (commit `1db5c89`, user-verified): History screen
+  (browse every chat across every section, read-only preview, jump back in)
+  and "+ Add context" (pull a past chat's transcript into a new chat's
+  draft). Renderer-only — no backend changes.
+- **Phase 4 — DONE, user-verified**: chat renders real markdown; a second
+  "Artifacts" pane in chat view live-renders html/svg (sandboxed iframe, no
+  network) and mermaid (direct SVG) fenced blocks, with a clickable chip in
+  the transcript and a header toggle to reopen it. Reuses the same pane in
+  History. See HANDOFF.md for the full picture, including two hotfixes
+  found only by live testing (a delete-chat foreign-key bug, and the model
+  needing explicit system-prompt guidance to use fenced blocks at all).
+- **Phase 5 — next:** Obsidian vault (create, sync chats as wikilinked notes,
+  export artifacts/PDFs).
+- Later phases: brain graph, starter sections + custom skills, Internship
+  Tracker panel (see spec §11).
 
 ## Tech Stack
 
@@ -52,17 +61,20 @@ Phase 3 design + plan: `docs/superpowers/specs/2026-08-01-axon-phase3-history-de
 ## Structure
 
 ```
-src/main/       index.ts (wiring) · agent.ts (SDK adapter, per-section policy) ·
-                auth.ts · ipc.ts · store.ts (sections/skills/chats) ·
+src/main/       index.ts (wiring) · agent.ts (SDK adapter, per-section policy,
+                artifact-format system-prompt instruction) · auth.ts ·
+                ipc.ts · store.ts (sections/skills/chats/artifacts) ·
                 toolPolicy.ts (policy → SDK tool lists) · skillManager.ts
                 (install/symlink pipeline)
 src/preload/    index.ts (contextBridge → window.axon, typed) + index.d.ts
 src/renderer/   src/App.tsx · components/ (AuthSetup, ChatSidebar, ChatView,
                 MessageList, Composer, ModelPicker, SectionBuilder,
-                HistoryScreen, AddContextModal) · lib/ (api.ts, chatGrouping.ts,
-                formatContext.ts, useAllChats.ts) · theme.css (design tokens)
+                HistoryScreen, AddContextModal, artifacts/ (ArtifactsPane,
+                ArtifactFrame, MermaidDiagram)) · lib/ (api.ts,
+                chatGrouping.ts, formatContext.ts, useAllChats.ts,
+                extractArtifacts.ts) · theme.css (design tokens)
 tests/          store / auth / agent / ipc / toolPolicy / skillManager /
-                chatGrouping / formatContext unit tests
+                chatGrouping / formatContext / extractArtifacts unit tests
 docs/superpowers/  specs/ and plans/
 .superpowers/   SDD execution ledgers (git-ignored)
 ```

@@ -182,9 +182,36 @@ export function registerIpc(deps: {
   )
   ipcMain.handle('chat:list', (_e, sectionId?: number) => store.listChats(sectionId))
   ipcMain.handle('chat:messages', (_e, chatId: number) => store.getMessages(chatId))
+  ipcMain.handle(
+    'artifact:record',
+    (
+      _e,
+      {
+        chatId,
+        messageId,
+        artifacts
+      }: {
+        chatId: number
+        messageId: number
+        artifacts: { kind: 'html' | 'svg' | 'mermaid'; title: string; content: string }[]
+      }
+    ) => {
+      store.recordArtifacts(chatId, messageId, artifacts)
+      return { ok: true }
+    }
+  )
   ipcMain.handle('chat:delete', (_e, chatId: number) => {
     if (inFlight.has(chatId)) return { ok: false, error: 'busy' }
-    store.deleteChat(chatId)
+    try {
+      store.deleteChat(chatId)
+    } catch (e: unknown) {
+      // Defense in depth: deleteChat's own foreign-key ordering is the real
+      // fix, but an ipcMain.handle throwing rejects the renderer's invoke()
+      // with no structured error to show — surface anything unexpected
+      // instead of letting it vanish as an unhandled rejection.
+      const message = e instanceof Error ? e.message : String(e)
+      return { ok: false, error: message }
+    }
     return { ok: true }
   })
 

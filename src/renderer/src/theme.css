@@ -161,3 +161,82 @@ body {
     animation: none !important;
   }
 }
+
+/* Minimal prose rhythm for markdown-rendered assistant turns. No typography
+   plugin — Tailwind preflight already stripped default margins, this restores
+   just enough spacing to read as intentional. */
+.axon-prose p {
+  margin: 0 0 0.75em;
+}
+
+.axon-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.axon-prose ul,
+.axon-prose ol {
+  margin: 0 0 0.75em;
+  padding-left: 1.4em;
+}
+
+.axon-prose li {
+  margin: 0.15em 0;
+}
+
+.axon-prose li > p {
+  margin: 0;
+}
+
+.axon-prose h1,
+.axon-prose h2,
+.axon-prose h3,
+.axon-prose h4 {
+  margin: 1em 0 0.5em;
+  font-family: var(--font-display);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.axon-prose h1:first-child,
+.axon-prose h2:first-child,
+.axon-prose h3:first-child,
+.axon-prose h4:first-child {
+  margin-top: 0;
+}
+
+.axon-prose pre {
+  margin: 0 0 0.75em;
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  padding: 0.75em 1em;
+  background: var(--panel);
+}
+
+.axon-prose code {
+  font-size: 0.9em;
+}
+
+.axon-prose :not(pre) > code {
+  background: var(--panel);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+
+.axon-prose blockquote {
+  margin: 0 0 0.75em;
+  padding-left: 0.9em;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+}
+
+.axon-prose table {
+  border-collapse: collapse;
+  margin: 0 0 0.75em;
+}
+
+.axon-prose th,
+.axon-prose td {
+  border: 1px solid var(--line);
+  padding: 0.35em 0.6em;
+}

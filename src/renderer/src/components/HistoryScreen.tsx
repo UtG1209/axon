@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, relativeTime, type Chat, type Message, type Section } from '../lib/api'
 import { groupChatsBySection, filterChatsByTitle } from '../lib/chatGrouping'
+import { deriveArtifacts } from '../lib/extractArtifacts'
 import { useAllChats } from '../lib/useAllChats'
+import { ArtifactsPane } from './artifacts/ArtifactsPane'
 import { MessageList } from './MessageList'
 
 interface Props {
@@ -17,12 +19,25 @@ export function HistoryScreen({ sections, onContinueChat, onClose }: Props): Rea
   const [transcript, setTranscript] = useState<Message[]>([])
   const [transcriptLoading, setTranscriptLoading] = useState(false)
   const [transcriptError, setTranscriptError] = useState<string | null>(null)
+  const [paneCollapsed, setPaneCollapsed] = useState(false)
+  const [jumpToTitle, setJumpToTitle] = useState<{ title: string; requestId: number } | null>(null)
+  const jumpRequestIdRef = useRef(0)
+
+  const onArtifactChipClick = useCallback((title: string) => {
+    setPaneCollapsed(false)
+    jumpRequestIdRef.current += 1
+    setJumpToTitle({ title, requestId: jumpRequestIdRef.current })
+  }, [])
+
+  const onTogglePane = useCallback(() => setPaneCollapsed((c) => !c), [])
 
   useEffect(() => {
     if (selectedChatId === null) return
     let alive = true
     void Promise.resolve().then(async () => {
       if (!alive) return
+      setTranscript([])
+      setPaneCollapsed(false)
       setTranscriptLoading(true)
       setTranscriptError(null)
       try {
@@ -43,6 +58,8 @@ export function HistoryScreen({ sections, onContinueChat, onClose }: Props): Rea
 
   const groups = groupChatsBySection(filterChatsByTitle(chats, query), sections)
   const selectedChat = chats.find((c) => c.id === selectedChatId) ?? null
+  const artifacts = deriveArtifacts(transcript)
+  const paneVisible = artifacts.length > 0 && !paneCollapsed
 
   return (
     <div className="flex h-screen flex-1 bg-surface font-body text-primary">
@@ -122,13 +139,24 @@ export function HistoryScreen({ sections, onContinueChat, onClose }: Props): Rea
               <h2 className="truncate font-display text-base font-medium tracking-tight text-primary">
                 {selectedChat.title}
               </h2>
-              <button
-                type="button"
-                onClick={() => onContinueChat(selectedChat)}
-                className="shrink-0 rounded-md border border-line px-3 py-1.5 font-display text-sm text-primary hover:bg-panel"
-              >
-                Continue this chat
-              </button>
+              <div className="flex shrink-0 items-center gap-4">
+                {artifacts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onTogglePane}
+                    className="shrink-0 font-display text-2xs font-medium uppercase tracking-[0.14em] text-muted hover:text-primary"
+                  >
+                    Artifacts ({artifacts.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onContinueChat(selectedChat)}
+                  className="shrink-0 rounded-md border border-line px-3 py-1.5 font-display text-sm text-primary hover:bg-panel"
+                >
+                  Continue this chat
+                </button>
+              </div>
             </header>
             {transcriptLoading ? (
               <div className="grid flex-1 place-items-center text-sm text-muted">Loading…</div>
@@ -141,7 +169,11 @@ export function HistoryScreen({ sections, onContinueChat, onClose }: Props): Rea
                 No messages in this chat yet.
               </div>
             ) : (
-              <MessageList messages={transcript} streamingId={null} />
+              <MessageList
+                messages={transcript}
+                streamingId={null}
+                onArtifactChipClick={onArtifactChipClick}
+              />
             )}
           </>
         ) : (
@@ -150,6 +182,14 @@ export function HistoryScreen({ sections, onContinueChat, onClose }: Props): Rea
           </div>
         )}
       </div>
+      {paneVisible && (
+        <ArtifactsPane
+          key={selectedChatId}
+          artifacts={artifacts}
+          onCollapse={onTogglePane}
+          jumpToTitle={jumpToTitle}
+        />
+      )}
     </div>
   )
 }

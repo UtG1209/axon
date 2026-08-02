@@ -148,6 +148,27 @@ describe('ipc', () => {
     expect(await invoke('auth:status')).toEqual({ hasToken: true, encryptionAvailable: true })
   })
 
+  it('artifact:record persists rows for the given chat/message', async () => {
+    const { invoke, store } = harness([])
+    const section = await invoke('section:create', {
+      name: 'A',
+      icon: '',
+      color: '#000',
+      toolPolicy: noPolicy,
+      extraStartupPrompt: '',
+      defaultModel: 'claude-sonnet-5'
+    })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    const msg = store.addMessage(chat.id, 'assistant', '```html\n<p>hi</p>\n```')
+
+    const res = await invoke('artifact:record', {
+      chatId: chat.id,
+      messageId: msg.id,
+      artifacts: [{ kind: 'html', title: 'HTML 1', content: '<p>hi</p>' }]
+    })
+    expect(res).toEqual({ ok: true })
+  })
+
   it('chat:send streams, persists, titles the chat, stores session id', async () => {
     const { invoke, sent, store } = harness([
       { type: 'system', subtype: 'init', session_id: 'sess-1' },

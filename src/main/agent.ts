@@ -17,6 +17,16 @@ export interface RunQueryArgs {
 export interface AgentDeps { runQuery(o: RunQueryArgs): AsyncIterable<SdkEvent> }
 export interface Agent { sendMessage(a: RunQueryArgs, h: TurnHandlers): Promise<void> }
 
+// Axon's artifacts pane (Phase 4) only detects fenced code blocks tagged
+// html/svg/mermaid — it has no other way to recognize an artifact. Without
+// this instruction the model sometimes invents its own wrapper syntax (e.g.
+// an <artifact id="..." type="html"> tag, echoing real tool-call formats it
+// has seen in training) which Axon can't parse, so the content just renders
+// as escaped plain text instead of going to the pane. Always appended,
+// independent of any section's own extraStartupPrompt.
+const ARTIFACT_FORMAT_INSTRUCTION =
+  'When producing a self-contained HTML page, an SVG figure, or a diagram, put the entire content inside a single fenced code block tagged exactly ```html, ```svg, or ```mermaid (three backticks, the language word, a newline, the content, then three backticks to close). Do not wrap it in any other tag or format — no <artifact> tags, no custom XML-like wrappers. Axon only renders fenced code blocks tagged this way in its live artifacts pane; anything else displays as plain escaped text.'
+
 export function createAgent(deps: AgentDeps): Agent {
   return {
     async sendMessage(args, h) {
@@ -87,9 +97,13 @@ export function realDeps(): AgentDeps {
           tools,
           allowedTools: [],
           disallowedTools,
-          systemPrompt: extraStartupPrompt
-            ? { type: 'preset', preset: 'claude_code', append: extraStartupPrompt }
-            : undefined,
+          systemPrompt: {
+            type: 'preset',
+            preset: 'claude_code',
+            append: extraStartupPrompt
+              ? `${ARTIFACT_FORMAT_INSTRUCTION}\n\n${extraStartupPrompt}`
+              : ARTIFACT_FORMAT_INSTRUCTION
+          },
           canUseTool: async (toolName, input) =>
             allowed.has(toolName)
               ? { behavior: 'allow', updatedInput: input }
