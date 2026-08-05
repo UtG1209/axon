@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AuthSetup } from './components/AuthSetup'
+import { BrainGraphScreen } from './components/brain/BrainGraphScreen'
 import { ChatSidebar } from './components/ChatSidebar'
 import { ChatView } from './components/ChatView'
 import { HistoryScreen } from './components/HistoryScreen'
@@ -16,6 +17,7 @@ function App(): React.JSX.Element {
   const [chatsLoading, setChatsLoading] = useState(true)
   const [builderOpen, setBuilderOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [brainOpen, setBrainOpen] = useState(false)
 
   const refreshSections = useCallback(async (): Promise<Section[]> => {
     const list = await api.sectionList()
@@ -123,6 +125,8 @@ function App(): React.JSX.Element {
           onContinueChat={onContinueChat}
           onClose={() => setHistoryOpen(false)}
         />
+      ) : brainOpen ? (
+        <BrainGraphScreen onClose={() => setBrainOpen(false)} />
       ) : (
         <>
           <ChatSidebar
@@ -135,6 +139,7 @@ function App(): React.JSX.Element {
             }}
             onOpenBuilder={() => setBuilderOpen(true)}
             onOpenHistory={() => setHistoryOpen(true)}
+            onOpenBrain={() => setBrainOpen(true)}
             chats={chats}
             chatsLoading={chatsLoading}
             activeChatId={activeChatId}

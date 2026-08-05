@@ -5,6 +5,7 @@ Updated 2026-08-01 at the end of the session that designed and built Phase 2.
 Updated 2026-08-02 at the end of the session that designed and built Phase 3.
 Updated 2026-08-02 at the end of the session that designed and built Phase 4.
 Updated 2026-08-02 at the end of the session that designed and built Phase 5.
+Updated 2026-08-05 at the end of the session that designed and built Phase 6.
 Read `CLAUDE.md` (onboarding + hard rules) and this file before doing anything.
 
 ## Who the user is
@@ -46,13 +47,15 @@ installed globally and should be active by default ("normal mode" disables).
 - App code: this repo. Phase 1 committed as `cfe405f`, Phase 2 as `efea672`,
   Phase 3 as `1db5c89`, Phase 4 as `f179b84` (bare message "Phase 4" — the
   user's own accidental commit, already pushed to `origin/main` by the time
-  it was noticed, left as-is rather than rewriting pushed history). Phase 5
-  is fully staged (`git add`), pending the same one-time commit approval —
-  do not assume it's in `git log` yet, check first. **Going forward, Axon
-  commit messages are title + one-sentence summary + bullet list of what
-  shipped, with NO closing "Built via subagent-driven-development.../
-  Verified..." paragraph** — the user explicitly asked for that trailing
-  paragraph (present in the `efea672`/`1db5c89` commits) to stop.
+  it was noticed, left as-is rather than rewriting pushed history), Phase 5
+  as `b75a950`. Phase 6 is fully staged (`git add`), pending the same
+  one-time commit approval — do not assume it's in `git log` yet, check
+  first. **Axon commit messages are title + one-sentence summary + bullet
+  list of what shipped, with NO closing "Built via
+  subagent-driven-development.../Verified..." paragraph** — the user
+  explicitly asked for that trailing paragraph (present in the
+  `efea672`/`1db5c89` commits) to stop; `b75a950` was the first commit to
+  follow the new style.
 - Spec (the product bible — read before touching any future phase):
   `docs/superpowers/specs/2026-08-01-personal-assistant-app-design.md`
 - Phase 1 plan (executed, done):
@@ -72,6 +75,9 @@ installed globally and should be active by default ("normal mode" disables).
   design spec knowing its stated default (`~/AssistantVault`) was
   overridden post-hoc — see the vault-path note below before trusting §2's
   literal path.**
+- Phase 6 design + plan (executed, done):
+  `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph-design.md`,
+  `docs/superpowers/plans/2026-08-04-axon-phase6-braingraph.md`.
 - Execution ledgers: `.superpowers/sdd/2026-08-01-axon-phase1-core-chat/progress.md`,
   `.superpowers/sdd/2026-08-01-axon-phase2-sections/progress.md` (records 1
   Critical + 5 Important final-review findings, all fixed and re-verified —
@@ -89,6 +95,15 @@ installed globally and should be active by default ("normal mode" disables).
   startup crash. Also records a plan-document formatting bug — a missing
   closing code fence — that had to be fixed mid-execution before Task 3's
   brief would even extract).
+  `.superpowers/sdd/2026-08-04-axon-phase6-braingraph/progress.md` (5 tasks,
+  each individually approved with only Minor findings — a real change from
+  Phase 5's 100% fix-round rate — but the *final whole-branch* review found
+  a genuine Critical bug no per-task review could see: `react-force-graph-2d`
+  silently mutates the graph data it's handed, which broke topic-cluster
+  filtering and caused a per-keystroke re-layout; see "Process notes" further
+  down for the actual lesson). This ledger will be deleted once the Phase 6
+  commit lands (its record then lives in git history), matching every prior
+  phase.
 - Gotchas: `docs/GOTCHAS.md` — Phase 2 added two load-bearing ones (SDK
   session resume is scoped to `cwd`, `fs.symlink('', ...)` doesn't throw on
   macOS); Phase 3 added two more (`ipcRenderer.invoke` rejects on a
@@ -105,7 +120,15 @@ installed globally and should be active by default ("normal mode" disables).
   suffixing — match the full expected filename grammar, not just a prefix;
   SQLite's `datetime('now')` has only 1-second resolution, which breaks
   strict `>` timestamp-inequality comparisons when two calls land close
-  together).
+  together); Phase 6 added four more (`react-force-graph-2d` mutates the
+  `graphData` you hand it in place — a real Critical bug, topic-cluster
+  filtering silently broken from the first commit, caught only by the
+  final whole-branch review since this project has no renderer test
+  coverage for that screen; `git stash` mid-task unstaging already-approved
+  files recurred a *fifth* time despite explicit warnings every phase since
+  Phase 2; a wikilink-extraction regex with no closing-bracket requirement;
+  no verified way to manually test this Electron app existed before this
+  phase — worth `/run-skill-generator` next phase).
 - **Vault path override (2026-08-02, post-Phase-5-completion):** the design
   spec's default (`~/AssistantVault`, home directory) was changed at the
   user's explicit request to `<repo-root>/AssistantVault` — inside this
@@ -137,10 +160,27 @@ installed globally and should be active by default ("normal mode" disables).
 
 ## State of the app
 
-Phases 1-4 done and user-verified end-to-end. Phase 5 done, automated gates
-clean, **pending the user's manual walkthrough** (not yet run as of this
-writing — see "Known gaps" below for what that walkthrough still needs to
-specifically exercise).
+Phases 1-5 done and user-verified end-to-end, committed as `b75a950`.
+Manual testing (without Obsidian installed — verified by reading vault
+files directly) also surfaced and got two live fixes: the sync button's
+result label was staying stuck forever instead of reverting, and mermaid
+diagrams in the artifacts pane had no way to zoom in — both fixed
+(`ChatSidebar.tsx` auto-resets via a timer now; `MermaidDiagram.tsx` gained
+scroll/pinch zoom, 0.5x-4x, double-click to reset) and confirmed working
+before the commit landed.
+
+Phase 6 is code-complete, automated-gates-clean (113 tests, zero-warning
+build), and staged — **pending the user's manual walkthrough** (not yet
+run as of this writing, same "don't assume it works just because gates are
+clean" caveat as every prior phase). The implementation went through an
+unusually thorough automated verification pass of its own: three separate
+Playwright-driven real-Electron-app sessions across Tasks 4, 5, and the
+final-review fix round, including a genuine quantitative before/after
+measurement of the fixed jitter bug (~1.3x pixel delta on keystroke
+post-fix vs. ~50-80x pre-fix). One thing that automated pass did NOT
+exercise live: the empty-vault state (this session's dev vault already had
+synced notes) — it's been independently code-reviewed twice as
+structurally correct, but nobody has actually watched it render.
 
 - **Phase 2**: sections (schema + migration), per-section tool policy
   enforced and confirmed live (a "Run code" section actually executed `pwd`,
@@ -202,7 +242,30 @@ specifically exercise).
   IF EXISTS artifacts` in `store.ts`, confirmed unused by two phases running
   (both Phase 4's rendering and Phase 5's export re-derive artifacts from
   message content directly; no read path was ever built for the table).
-- 97 tests, clean typecheck/lint/build.
+- **Phase 6**: a "Brain" screen reachable via a new sidebar link (mutually
+  exclusive with History — both live in `App.tsx`'s mode-swap). Parses the
+  vault fresh from disk every time the screen opens (`src/main/
+  vaultGraph.ts`, Electron-free, hand-rolled frontmatter/wikilink/embed
+  extraction, never crashes on a bad file) into a node/edge graph — chat
+  notes, topics from `[[wikilinks]]`, visual-artifact embeds, type-prefixed
+  ids (`note:`/`topic:`/`visual:`) so a topic label can never collide with
+  a chat title. A new SQLite FTS5 table (`vault_fts`, `store.ts`) is
+  rebuilt on every parse and backs search-to-highlight. Rendered via the
+  new `react-force-graph-2d` dependency, styled with plain hex constants
+  (a disclosed exception to "tokens live in theme.css" — Canvas 2D's
+  `ctx.fillStyle` can't resolve CSS custom properties). Clicking a topic
+  node (or picking one from an alphabetical list) isolates its cluster;
+  typing in the search box highlights matching notes and lists them in a
+  side panel; either interaction opens an in-app markdown preview of any
+  note (`NotePreview.tsx`, `react-markdown` — no "open in Obsidian," the
+  user doesn't have it installed) via a new `brain:readNote` IPC channel
+  with an independently-verified path-traversal guard. **The library
+  mutates the `graphData` you hand it in place** — a real Critical bug
+  (topic-cluster filtering silently isolated only the clicked topic, plus
+  a per-keystroke physics re-heat) caught only by the final whole-branch
+  review, fixed by memoizing a copied payload instead of passing React
+  state arrays directly into the library. See Gotchas for the full story.
+- 113 tests, clean typecheck/lint/build.
 
 **Known gaps, deliberately deferred (not bugs, scope decisions):**
 - No section editing after creation (name/icon/color/tool-policy/model/skills
@@ -244,12 +307,6 @@ specifically exercise).
   to worry about, since nothing is written once-and-never-revisited anymore.
 
 **Phase 5 known gaps, deliberately deferred (final-review minors, not bugs):**
-- **The manual walkthrough has not been run yet as of this writing** — do
-  not assume vault sync works end-to-end in the real app just because
-  automated gates are clean. Task 6 of the Phase 5 plan lists exactly what
-  to exercise (vault creation, sync/re-sync/no-op-sync, artifacts, delete
-  cascade); the user was walked through it without Obsidian installed,
-  verifying by reading files directly instead of opening a real vault.
 - A sync can mark a chat "current" (writes `vault_synced_at`) for content
   that doesn't include a message sent DURING that sync's multi-second
   topic-extraction call — self-heals the moment any later message arrives
@@ -270,26 +327,23 @@ specifically exercise).
   overlapping runs could hand the same note path to two different chats
   before either finishes writing.
 
-## What's next: Phase 6 — Brain graph
+## What's next: Phase 7
 
-Spec §11 phase list, next up: an interactive force-directed graph of the
-whole vault (spec §7's "Brain graph screen") — typed/colored nodes (chat
-notes, paper summaries, topics, visuals, PDFs), edges from the `[[wikilinks]]`
-Phase 5's topic-extraction pass already writes into every synced note,
-search-to-highlight, topic filtering. The graph is built by parsing the vault
-**from disk** (markdown links + tags), with a SQLite FTS index refreshed on
-file changes — per spec §7, this is a genuinely different data source than
-everything built so far (every prior phase read/wrote the app's own SQLite
-db directly; this phase reads markdown files Phase 5 already writes,
-independent of whether Axon itself synced them or a human edited them
-directly in Obsidian). Worth explicitly deciding in the Phase 6 brainstorm
-whether "notes added manually in Obsidian" (mentioned in spec §7 as
-something the parser should pick up) is in scope for a first version, or a
-deliberate v2 deferral — nothing in Phase 1-5 has ever needed to read
-arbitrary user-authored files, so this would be a new capability, not an
-extension of an existing one.
+Per `CLAUDE.md`'s "Later phases" list and spec §11: starter sections
+(Writing, Paper Summarizer, Deep Research, Coding, Learn, Interview Prep,
+Internship Tracker — see the Longer-term queue below for the full list)
+and custom skills. No design work has started on this — unlike Phase 6,
+which had a specific spec §7 screen to build, "starter sections" is really
+several independent pieces of content/config rather than one cohesive
+feature, so the brainstorm for whoever picks this up should probably start
+by deciding how to decompose it into separate plans (per-section, or
+grouped) rather than treating it as a single Phase 7 plan the way every
+phase so far has been one plan. The section *mechanism* itself has existed
+since Phase 2, so nothing here is blocked on new infrastructure — it's
+content and configuration work, not a new architectural capability like
+Phase 6's vault-parsing-from-disk was.
 
-Process: same as Phases 1-5 — brainstorm/design → writing-plans →
+Process: same as Phases 1-6 — brainstorm/design → writing-plans →
 subagent-driven execution (Opus 5 = integration/design-heavy tasks, Sonnet 5
 = well-specified tasks, task review + final whole-branch review, no commits
 until explicit approval at the end). **The user has said "subagent driven
@@ -300,14 +354,50 @@ two different decisions: skip asking which execution mode once the user
 says to proceed, but still confirm they want a freshly-written plan executed
 at all before dispatching Task 1 — do not conflate the two again.**
 
-**Process notes for whoever runs Phase 6, refined four times now (Phase 2 → 3 → 4 → 5):**
+**Process notes for whoever runs Phase 7, refined five times now (Phase 2 → 3 → 4 → 5 → 6):**
+- **A final whole-branch review is not a formality even when every individual
+  task was cleanly approved.** Phase 6 broke Phase 5's pattern of "every task
+  needs its own fix round" — all 5 tasks were approved with only Minor
+  findings — and it would have been easy to read that as "this phase is
+  simpler, the final review will be quick." Instead the final review found a
+  genuine Critical bug (topic-cluster filtering silently broken, plus a
+  per-keystroke physics re-heat) caused by a third-party library
+  (`react-force-graph-2d`) mutating the exact array five different task
+  reviewers had each separately looked at and found nothing wrong with —
+  because the bug only exists in the *interaction* between Task 1's edge
+  format and Task 5's rendering code, not visible in either task's diff
+  alone. Per-task cleanliness is not a signal to review the final diff any
+  less carefully.
+- **When integrating a new third-party rendering/physics/visualization
+  library for the first time, assume it mutates whatever data object you
+  hand it until you've confirmed otherwise** — this is now a real, paid-for
+  lesson from Phase 6 (`react-force-graph-2d`/`d3-force` rewriting edge
+  endpoints in place), not just a theoretical caution. See `docs/GOTCHAS.md`.
+- **`git stash` mid-task has now recurred five times** across Phases 2-6
+  despite an explicit "do not use git stash" warning in dispatch prompts
+  since Phase 4. Stop trusting the warning alone to prevent it — the actual
+  mitigation is structural: run `git status --short` after every implementer
+  report, before trusting that task's tree snapshot for its review diff,
+  every task, every phase, no exceptions. (This is the same lesson as the
+  recurring, still-unexplained `.gitignore` mutation below — a warning that
+  hasn't worked three-plus times running is a process gap, not bad luck.)
+- **No verified way existed to manually test this Electron app before Phase
+  6** — each phase's manual-verification work has improvised its own
+  driver from scratch, and Phase 6's improvisation hit two real false
+  starts (a stale-build false negative, then an apparent dev-server crash
+  from two Electron processes sharing one SQLite file). Seriously consider
+  `/run-skill-generator` at the start of Phase 7 rather than re-deriving
+  this a sixth time.
+- Everything below this point predates Phase 6 and remains true; kept
+  verbatim rather than re-summarized, since re-summarizing accumulated
+  lessons tends to quietly drop detail that turns out to matter later.
 - subagent-driven-development is adapted to respect the no-commit rule:
   implementers stage only (`git add`), the controller diffs via `git
   write-tree` snapshots instead of commit ranges, and the single approved
   commit happens only at the very end (see any phase's ledger for the
   exact mechanism). Reuse this, don't re-derive it.
 - Implementers keep running forbidden exploratory git commands mid-task
-  (`git reset`, and — repeatedly, four times across Phase 2-4 — `git
+  (`git reset`, and — repeatedly, five times across Phase 2-6 now — `git
   stash`/`git stash pop`) despite explicit instructions not to, usually while
   trying to diff against a "clean" baseline. Every incident so far has been
   self-disclosed and verified harmless, but don't expect a stronger warning
@@ -379,7 +469,7 @@ at all before dispatching Task 1 — do not conflate the two again.**
   ` ``` ` lines with `awk` up to the target heading and confirm an even
   total.
 
-## Longer-term queue (from spec + user asks across Phase 1-5 sessions)
+## Longer-term queue (from spec + user asks across Phase 1-6 sessions)
 
 - Starter sections (Phase 7, not yet): Writing (humanizer, beautiful-prose),
   Paper Summarizer, Deep Research, Coding (superpowers, everything-claude-code,

@@ -9,7 +9,7 @@ import {
   readlinkSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import * as tar from 'tar'
 import { createStore, type Chat, type Skill, type Store } from '../src/main/store'
 import { createAgent, type RunQueryArgs, type SdkEvent } from '../src/main/agent'
@@ -610,5 +610,68 @@ describe('ipc — chat:delete cleans up vault files', () => {
     const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
     const res = await invoke('chat:delete', chat.id)
     expect(res).toEqual({ ok: true })
+  })
+})
+
+describe('ipc — brain graph/search/readNote', () => {
+  function writeNote(vaultPath: string, relPath: string, content: string): void {
+    const abs = join(vaultPath, relPath)
+    mkdirSync(dirname(abs), { recursive: true })
+    writeFileSync(abs, content)
+  }
+
+  it('parses vault notes into a graph and rebuilds the FTS index', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    writeNote(
+      vaultPath,
+      'Notes/deep-research/note-a.md',
+      '---\nsection: Deep Research\ndate: 2026-08-04\nmodel: claude-sonnet-5\ntags: [Transformers]\n---\n\n' +
+        '# Note A\n\n**You:** hi\n\n**Axon:** about [[Transformers]]. See ![[Visuals/note-a-html-1.html]]\n\n' +
+        '## Topics\n\n[[Transformers]]\n'
+    )
+    const { invoke } = harness([], { vaultPath })
+    const result = await invoke<{
+      graph: { nodes: { id: string; type: string; label: string }[]; edges: unknown[] }
+      notesParsed: number
+      notesSkipped: number
+    }>('brain:graph')
+    expect(result.notesParsed).toBe(1)
+    expect(result.notesSkipped).toBe(0)
+    const ids = result.graph.nodes.map((n) => n.id)
+    expect(ids).toContain('note:Notes/deep-research/note-a.md')
+    expect(ids).toContain('topic:Transformers')
+    expect(ids).toContain('visual:note-a-html-1.html')
+  })
+
+  it('brain:search finds a note after brain:graph has rebuilt the index', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    writeNote(
+      vaultPath,
+      'Notes/deep-research/note-a.md',
+      '---\nsection: Deep Research\ndate: 2026-08-04\nmodel: claude-sonnet-5\n---\n\n' +
+        '# Note A\n\n**You:** tell me about gradient descent\n'
+    )
+    const { invoke } = harness([], { vaultPath })
+    await invoke('brain:graph')
+    const hits = await invoke<{ path: string; title: string }[]>('brain:search', 'gradient')
+    expect(hits).toEqual([{ path: 'Notes/deep-research/note-a.md', title: 'Note A' }])
+  })
+
+  it('brain:search returns nothing before brain:graph has ever run (index starts empty)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const { invoke } = harness([], { vaultPath: join(root, 'AssistantVault') })
+    expect(await invoke('brain:search', 'anything')).toEqual([])
+  })
+
+  it('brain:readNote returns raw file content for a real note, and null for a path that escapes the vault', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'axon-vault-'))
+    const vaultPath = join(root, 'AssistantVault')
+    writeNote(vaultPath, 'Notes/a/note.md', 'hello world')
+    const { invoke } = harness([], { vaultPath })
+    expect(await invoke('brain:readNote', 'Notes/a/note.md')).toBe('hello world')
+    expect(await invoke('brain:readNote', '../../etc/passwd')).toBeNull()
+    expect(await invoke('brain:readNote', 'Notes/a/does-not-exist.md')).toBeNull()
   })
 })

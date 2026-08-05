@@ -447,3 +447,52 @@ describe('migration from a pre-Phase-2 database', () => {
   })
 })
 
+describe('vault_fts', () => {
+  it('rebuildVaultFts clears previous rows and inserts fresh ones — a second call fully replaces the first', () => {
+    store.rebuildVaultFts([
+      {
+        path: 'Notes/a/one.md',
+        title: 'Transformers Explained',
+        body: 'attention is all you need',
+        tags: ['transformers', 'attention']
+      }
+    ])
+    expect(store.searchVaultFts('transformers')).toEqual([
+      { path: 'Notes/a/one.md', title: 'Transformers Explained' }
+    ])
+
+    store.rebuildVaultFts([
+      { path: 'Notes/a/two.md', title: 'Something Else', body: 'unrelated content', tags: [] }
+    ])
+    expect(store.searchVaultFts('transformers')).toEqual([])
+    expect(store.searchVaultFts('something')).toEqual([
+      { path: 'Notes/a/two.md', title: 'Something Else' }
+    ])
+  })
+
+  it('matches on body text and on tags, not only the title', () => {
+    store.rebuildVaultFts([
+      {
+        path: 'Notes/a/one.md',
+        title: 'My Chat',
+        body: 'discussing gradient descent in depth',
+        tags: ['optimization']
+      }
+    ])
+    expect(store.searchVaultFts('gradient')).toEqual([{ path: 'Notes/a/one.md', title: 'My Chat' }])
+    expect(store.searchVaultFts('optimization')).toEqual([
+      { path: 'Notes/a/one.md', title: 'My Chat' }
+    ])
+  })
+
+  it('treats a malformed FTS5 query as no matches instead of throwing (design spec §9)', () => {
+    store.rebuildVaultFts([{ path: 'Notes/a/one.md', title: 'X', body: 'y', tags: [] }])
+    expect(() => store.searchVaultFts('"unterminated')).not.toThrow()
+    expect(store.searchVaultFts('"unterminated')).toEqual([])
+  })
+
+  it('an empty vault_fts (nothing synced yet) searches without error', () => {
+    expect(store.searchVaultFts('anything')).toEqual([])
+  })
+})
+

@@ -65,6 +65,22 @@ export interface Message {
   createdAt: string
 }
 
+export type NodeType = 'chat-note' | 'topic' | 'visual' | 'pdf'
+export interface GraphNode {
+  id: string
+  type: NodeType
+  label: string
+  sectionName?: string
+}
+export interface GraphEdge {
+  source: string
+  target: string
+}
+export interface SearchHit {
+  path: string
+  title: string
+}
+
 export interface ModelOption {
   id: string
   label: string

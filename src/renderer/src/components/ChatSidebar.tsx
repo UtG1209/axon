@@ -9,6 +9,7 @@ interface Props {
   onSelectSection: (id: number) => void
   onOpenBuilder: () => void
   onOpenHistory: () => void
+  onOpenBrain: () => void
   chats: Chat[]
   chatsLoading: boolean
   activeChatId: number | null
@@ -29,6 +30,7 @@ export function ChatSidebar({
   onSelectSection,
   onOpenBuilder,
   onOpenHistory,
+  onOpenBrain,
   chats,
   chatsLoading,
   activeChatId,
@@ -118,6 +120,13 @@ export function ChatSidebar({
             className="font-display text-2xs font-medium uppercase tracking-[0.1em] text-muted hover:text-primary"
           >
             History
+          </button>
+          <button
+            type="button"
+            onClick={onOpenBrain}
+            className="font-display text-2xs font-medium uppercase tracking-[0.1em] text-muted hover:text-primary"
+          >
+            Brain
           </button>
         </div>
       </div>

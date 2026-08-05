@@ -87,6 +87,8 @@ export interface Store {
   getChat(id: number): Chat | null
   setChatVaultSync(chatId: number, notePath: string): void
   listChatsNeedingVaultSync(): Chat[]
+  rebuildVaultFts(rows: { path: string; title: string; body: string; tags: string[] }[]): void
+  searchVaultFts(queryText: string): { path: string; title: string }[]
   close(): void
 }
 
@@ -205,6 +207,11 @@ export function createStore(dbPath: string): Store {
   if (!chatColsForVault.some((c) => c.name === 'vault_note_path')) {
     db.exec(`ALTER TABLE chats ADD COLUMN vault_note_path TEXT`)
   }
+  // ---------------------------------------------------------------------------
+
+  // --- migration: vault_fts (idempotent — FTS5 virtual tables have no ALTER
+  // concept, but CREATE VIRTUAL TABLE IF NOT EXISTS is itself idempotent) ---
+  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(path UNINDEXED, title, body, tags)`)
   // ---------------------------------------------------------------------------
 
   interface SectionRow {
@@ -469,6 +476,35 @@ export function createStore(dbPath: string): Store {
           )
           .all() as ChatRow[]
       ).map(rowToChat)
+    },
+    rebuildVaultFts(rows) {
+      const clear = db.prepare(`DELETE FROM vault_fts`)
+      const insert = db.prepare(
+        `INSERT INTO vault_fts (path, title, body, tags) VALUES (?,?,?,?)`
+      )
+      // A transaction so a rebuild is atomic — a reader mid-search never sees
+      // a half-cleared index (better-sqlite3's .transaction() wraps this in
+      // BEGIN/COMMIT, same as every other multi-statement write in this file
+      // would if it needed one; this is the first such case).
+      const tx = db.transaction(
+        (rows: { path: string; title: string; body: string; tags: string[] }[]) => {
+          clear.run()
+          for (const r of rows) insert.run(r.path, r.title, r.body, r.tags.join(' '))
+        }
+      )
+      tx(rows)
+    },
+    searchVaultFts(queryText) {
+      try {
+        return db
+          .prepare(`SELECT path, title FROM vault_fts WHERE vault_fts MATCH ? ORDER BY rank`)
+          .all(queryText) as { path: string; title: string }[]
+      } catch {
+        // FTS5 MATCH syntax errors (e.g. an unescaped/unterminated quote the
+        // user typed) are treated as "no matches" rather than crashing the
+        // search box (design spec §9).
+        return []
+      }
     },
     setChatTitle(chatId, title) {
       db.prepare(`UPDATE chats SET title = ? WHERE id = ?`).run(title, chatId)

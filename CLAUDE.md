@@ -21,6 +21,8 @@ Phase 4 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase4-artifacts-
 `docs/superpowers/plans/2026-08-02-axon-phase4-artifacts.md`
 Phase 5 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase5-vault-design.md`,
 `docs/superpowers/plans/2026-08-02-axon-phase5-vault.md`
+Phase 6 design + plan: `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph-design.md`,
+`docs/superpowers/plans/2026-08-04-axon-phase6-braingraph.md`
 
 ## Status
 
@@ -55,8 +57,18 @@ Phase 5 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase5-vault-desi
   by two phases running. See HANDOFF.md for the full picture, including a
   startup-crash bug (unguarded `ensureVault`) caught only by final
   whole-branch review, not any single task's diff.
-- **Phase 6 — next:** Brain graph (interactive force-directed graph of the
-  vault, search-to-highlight, topic filtering).
+- **Phase 6 — DONE, pending user's manual verification**: a "Brain" screen —
+  a force-directed graph of the vault (chat notes, topics from
+  `[[wikilinks]]`, visual-artifact embeds), parsed fresh from disk every time
+  the screen opens, with search-to-highlight (SQLite FTS5) and topic-cluster
+  filtering, plus an in-app markdown preview of any note (no "open in
+  Obsidian" — the user doesn't have it installed). Reached via a "Brain" link
+  in the sidebar, mutually exclusive with History. See HANDOFF.md for the
+  full picture, including a real cross-task bug caught only by final
+  whole-branch review: `react-force-graph-2d` mutates the graph data it's
+  handed in place, which silently broke topic-cluster filtering and caused
+  the graph to re-heat on every keystroke until fixed with a memoized,
+  copied `graphData`.
 - Later phases: starter sections + custom skills, Internship Tracker panel
   (see spec §11).
 
@@ -78,20 +90,24 @@ Phase 5 design + plan: `docs/superpowers/specs/2026-08-02-axon-phase5-vault-desi
 src/main/       index.ts (wiring, ensureVault at startup) · agent.ts (SDK
                 adapter, per-section policy, artifact-format system-prompt
                 instruction) · auth.ts · ipc.ts · store.ts (sections/skills/
-                chats — no artifacts table, removed Phase 5) · toolPolicy.ts
-                (policy → SDK tool lists) · skillManager.ts (install/symlink
-                pipeline) · vault.ts (vault dir/note-path/cleanup) ·
-                vaultSync.ts (note formatting, topic extraction, syncChat)
+                chats/vault_fts FTS5 index — no artifacts table, removed
+                Phase 5) · toolPolicy.ts (policy → SDK tool lists) ·
+                skillManager.ts (install/symlink pipeline) · vault.ts (vault
+                dir/note-path/cleanup) · vaultSync.ts (note formatting, topic
+                extraction, syncChat) · vaultGraph.ts (Phase 6: vault parsing
+                → node/edge graph, Electron-free, never crashes on a bad file)
 src/preload/    index.ts (contextBridge → window.axon, typed) + index.d.ts
-src/renderer/   src/App.tsx · components/ (AuthSetup, ChatSidebar — now owns
-                the Sync-to-vault button, ChatView, MessageList, Composer,
-                ModelPicker, SectionBuilder, HistoryScreen, AddContextModal,
-                artifacts/ (ArtifactsPane, ArtifactFrame, MermaidDiagram)) ·
+src/renderer/   src/App.tsx · components/ (AuthSetup, ChatSidebar — owns the
+                Sync-to-vault button + Brain link, ChatView, MessageList,
+                Composer, ModelPicker, SectionBuilder, HistoryScreen,
+                AddContextModal, artifacts/ (ArtifactsPane, ArtifactFrame,
+                MermaidDiagram), brain/ (BrainGraphScreen — search/topic-
+                filter/preview, react-force-graph-2d; NotePreview)) ·
                 lib/ (api.ts, chatGrouping.ts, formatContext.ts,
                 useAllChats.ts, extractArtifacts.ts) · theme.css (tokens)
 tests/          store / auth / agent / ipc / toolPolicy / skillManager /
                 chatGrouping / formatContext / extractArtifacts / vault /
-                vaultSync unit tests
+                vaultSync / vaultGraph unit tests
 docs/superpowers/  specs/ and plans/
 .superpowers/   SDD execution ledgers (git-ignored)
 ```

@@ -1,10 +1,12 @@
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
 import type { Store, ToolPolicy } from './store'
 import type { Auth } from './auth'
 import type { Agent } from './agent'
 import { computeToolAccess } from './toolPolicy'
 import { deleteChatVaultFiles } from './vault'
 import { syncChat, type VaultSyncDeps } from './vaultSync'
+import { parseVaultNotes, buildGraph } from './vaultGraph'
 import {
   installSkill,
   sectionWorkspaceDir,
@@ -237,6 +239,32 @@ export function registerIpc(deps: {
       safeSend('vault:sync-progress', { completed, total, chatTitle: chat.title })
     }
     return { synced, skipped: allChats.length - needing.length, failed }
+  })
+
+  ipcMain.handle('brain:graph', async () => {
+    const { notes, skipped } = await parseVaultNotes(vaultPath)
+    store.rebuildVaultFts(
+      notes.map((n) => ({ path: n.path, title: n.title, body: n.body, tags: n.topics }))
+    )
+    return { graph: buildGraph(notes), notesParsed: notes.length, notesSkipped: skipped }
+  })
+
+  ipcMain.handle('brain:search', (_e, queryText: string) => store.searchVaultFts(queryText))
+
+  ipcMain.handle('brain:readNote', async (_e, notePath: string) => {
+    // Defense in depth: every caller today only ever passes a path this same
+    // session's brain:graph/brain:search already returned, but this handler
+    // takes an arbitrary renderer-supplied string over IPC, so it validates
+    // independently rather than trusting the caller — a notePath like
+    // "../../../etc/passwd" must not escape the vault directory.
+    const vaultRoot = resolve(vaultPath)
+    const resolved = resolve(join(vaultRoot, notePath))
+    if (!resolved.startsWith(vaultRoot + sep)) return null
+    try {
+      return await readFile(resolved, 'utf8')
+    } catch {
+      return null
+    }
   })
 
   ipcMain.handle('chat:send', async (_e, { chatId, text }: { chatId: number; text: string }) => {

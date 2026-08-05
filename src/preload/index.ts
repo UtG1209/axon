@@ -5,6 +5,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 // silently drifting out of sync (mirrors how index.d.ts imports AxonApi
 // type-only from ./index).
 import type { Section, Skill, Chat, Message } from '../main/store'
+import type { GraphNode, GraphEdge } from '../main/vaultGraph'
 
 interface ToolPolicyInput {
   readFiles: boolean
@@ -63,6 +64,15 @@ const api = {
     skipped: number
     failed: { chatId: number; title: string; error: string }[]
   }> => ipcRenderer.invoke('vault:sync'),
+  brainGraph: (): Promise<{
+    graph: { nodes: GraphNode[]; edges: GraphEdge[] }
+    notesParsed: number
+    notesSkipped: number
+  }> => ipcRenderer.invoke('brain:graph'),
+  brainSearch: (queryText: string): Promise<{ path: string; title: string }[]> =>
+    ipcRenderer.invoke('brain:search', queryText),
+  brainReadNote: (notePath: string): Promise<string | null> =>
+    ipcRenderer.invoke('brain:readNote', notePath),
 
   onDelta: (fn: (p: { chatId: number; messageId: number; text: string }) => void): (() => void) => {
     const l = (_: IpcRendererEvent, p: { chatId: number; messageId: number; text: string }): void =>

@@ -274,3 +274,96 @@ workaround here at the end of each session.
   fast test — will produce different string values; any ordering comparison
   between two nearly-simultaneous timestamps needs either a tie-breaker or a
   deliberate, explicit time gap, not natural wall-clock drift.**
+
+## Phase 6 (2026-08-05)
+
+### `react-force-graph-2d` mutates the `graphData` you hand it — never pass state arrays directly, never compare edge endpoints as strings after handoff
+- **Problem:** the library (via `d3-force`) rewrites every link's
+  `source`/`target` from a string id into the actual node *object*, in
+  place, on the exact array it's given — not a copy it makes internally.
+  `BrainGraphScreen.tsx` originally passed `{ nodes: graph.nodes, links:
+  graph.edges }` straight from React state into `<ForceGraph2D>`. Two
+  consequences, both invisible to five individual task reviews and only
+  caught by the final whole-branch review: (1) `clusterForTopic`'s
+  `e.source === topicId` string comparisons started failing the moment the
+  library touched the array (effectively immediately), silently breaking
+  topic-cluster filtering down to "isolate only the clicked topic, nothing
+  it's connected to" — one of the screen's two headline interactions,
+  broken from the first commit onward with all 113 tests green throughout,
+  since this project has no renderer test coverage for this screen by
+  design; (2) a fresh `{nodes, links}` object literal on every render also
+  has a new identity every render, and `graphData` is one of the few props
+  that triggers a full physics re-heat on identity change — so the graph
+  visibly jittered on every search keystroke and every topic click, exactly
+  while the user was trying to watch nodes highlight.
+- **Fix:** memoize a shallow-*copied* payload — `useMemo(() => ({ nodes:
+  graph.nodes.map(n => ({...n})), links: graph.edges.map(e => ({...e})) }),
+  [graph])` — and pass that, never the raw state arrays, to
+  `<ForceGraph2D>`. The library then mutates its own copies; application
+  code that reads `graph.edges`/`graph.nodes` directly (like
+  `clusterForTopic`) stays pristine, and the memo's identity only changes
+  when the underlying graph is actually reloaded, not on every interaction.
+  **Any third-party visualization/physics library that accepts a data
+  prop should be assumed to mutate it in place until proven otherwise —
+  hand it copies, and never write comparison logic elsewhere in the app
+  against the same object reference you handed to that library.**
+
+### `git stash` mid-task keeps recurring across phases — five times now
+- **Problem:** an implementer used `git stash` (without `--index`) to get a
+  "before" baseline for a lint comparison, then `git stash pop`, which
+  restored working-tree content but not the *staged* status several
+  already-approved files from earlier tasks in the same phase had — `git
+  status` showed them as modified-but-unstaged even though nothing was
+  actually lost (verified by `grep`-ing for the expected code before
+  re-staging). This is the same forbidden-command class flagged in Phase
+  2-5 (`git reset`, `git stash`/`git stash pop`), now recurred a fifth
+  time despite every prior phase's dispatch prompt explicitly warning
+  against it.
+- **Fix:** re-`git add`'d everything before taking the next tree snapshot;
+  content was intact, only the index needed repair. **Explicit
+  warnings in the dispatch prompt do not reliably prevent this** — the
+  actual mitigation is structural, same as the recurring `.gitignore`
+  issue: run `git status --short` after every implementer report, before
+  trusting the tree snapshot for that task's review diff, every task,
+  every phase, indefinitely.
+
+### `WIKILINK_RE` matched an unterminated `[[` with no closing-bracket requirement
+- **Problem:** `vaultGraph.ts`'s wikilink-extraction regex
+  (`/(?<!!)\[\[([^\]|#]+)/g`) had no requirement that a `]]` ever actually
+  closes the link, and no line anchor on the capture group. Since note
+  bodies are verbatim chat transcripts, text like `a[[i]` (common
+  array-indexing notation in code discussion) produced a junk topic node,
+  and in the worst case the capture could span multiple lines before
+  finding the next `]`/`|`/`#`, producing a garbage multi-line label drawn
+  onto the graph canvas. Caught by the final whole-branch review, not any
+  task's own tests (which only ever exercised well-formed `[[wikilinks]]`).
+- **Fix:** require the closing delimiter and exclude newlines from the
+  capture: `/(?<!!)\[\[([^\]|#\n]+)\]\]/g`. **A regex extracting a
+  delimited span from free-form user/model-authored text needs to actually
+  require the closing delimiter — an "opening marker present" match is not
+  the same guarantee, and matters more than usual when the source text is
+  a chat transcript that will contain incidental lookalike syntax.**
+
+### No verified way to manually test this Electron app existed before this phase — worth a dedicated run-skill
+- **Problem:** manually verifying Phase 6's UI required improvising an
+  Electron+Playwright driver from scratch each time (no project-level
+  `run` skill existed yet). Two real false starts along the way: (1) a
+  driver launched a second Electron process without setting
+  `ELECTRON_RENDERER_URL`, so it silently fell back to loading a *stale*
+  prebuilt `out/renderer` bundle from an earlier task's own verification,
+  producing screenshots of old UI that looked like a regression but wasn't
+  — caught only by checking `out/renderer`'s file timestamps against the
+  source; (2) running that second Electron instance concurrently against
+  the same `--user-data-dir` (and thus the same `axon.db`) as an
+  already-running `npm run dev` appears to have silently killed the
+  original dev process (exact failure mode not determined — better-sqlite3
+  is synchronous and does not expect concurrent writers from two OS
+  processes against one file). The db itself came through intact both
+  times (`pragma integrity_check` → `ok`).
+- **Fix (workaround, not a permanent one):** kill any running dev/Electron
+  processes first, run a fresh `npm run build`, then launch exactly *one*
+  Electron instance via Playwright against that static build — no
+  concurrent dev server, no `ELECTRON_RENDERER_URL` needed. **Whoever runs
+  Phase 7 should seriously consider `/run-skill-generator` to capture this
+  as a proper project skill** — the iteration cost of rediscovering this
+  same two-false-starts sequence every phase is real and avoidable.
