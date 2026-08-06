@@ -6,6 +6,8 @@ Updated 2026-08-02 at the end of the session that designed and built Phase 3.
 Updated 2026-08-02 at the end of the session that designed and built Phase 4.
 Updated 2026-08-02 at the end of the session that designed and built Phase 5.
 Updated 2026-08-05 at the end of the session that designed and built Phase 6.
+Updated 2026-08-06 at the end of the session that designed and built Phase 7
+and fixed a real security incident found via live use.
 Read `CLAUDE.md` (onboarding + hard rules) and this file before doing anything.
 
 ## Who the user is
@@ -48,9 +50,9 @@ installed globally and should be active by default ("normal mode" disables).
   Phase 3 as `1db5c89`, Phase 4 as `f179b84` (bare message "Phase 4" — the
   user's own accidental commit, already pushed to `origin/main` by the time
   it was noticed, left as-is rather than rewriting pushed history), Phase 5
-  as `b75a950`. Phase 6 is fully staged (`git add`), pending the same
-  one-time commit approval — do not assume it's in `git log` yet, check
-  first. **Axon commit messages are title + one-sentence summary + bullet
+  as `b75a950`, Phase 6 as `2875778` (bare message "phase 6" — the user's
+  own commit again, same as Phase 4, left as-is). **Axon commit messages are
+  title + one-sentence summary + bullet
   list of what shipped, with NO closing "Built via
   subagent-driven-development.../Verified..." paragraph** — the user
   explicitly asked for that trailing paragraph (present in the
@@ -78,6 +80,16 @@ installed globally and should be active by default ("normal mode" disables).
 - Phase 6 design + plan (executed, done):
   `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph-design.md`,
   `docs/superpowers/plans/2026-08-04-axon-phase6-braingraph.md`.
+- Phase 7 design + plan (executed, done):
+  `docs/superpowers/specs/2026-08-05-axon-phase7-starter-sections-design.md`,
+  `docs/superpowers/plans/2026-08-05-axon-phase7-starter-sections.md`
+  (4 tasks — Task 3, GitHub subpath skill installs, was inserted mid-
+  execution once a real bug made it necessary). **This phase also contains
+  a security incident and its fix, which is not in the plan document at
+  all** — it was found via live use after the planned work was done, fixed
+  directly in `src/main/agent.ts`/`tests/agent.test.ts` across four review
+  rounds, and is documented in full in `docs/GOTCHAS.md`'s Phase 7 section
+  and `CLAUDE.md`'s Hard Rule 6, not in any spec/plan file.
 - Execution ledgers: `.superpowers/sdd/2026-08-01-axon-phase1-core-chat/progress.md`,
   `.superpowers/sdd/2026-08-01-axon-phase2-sections/progress.md` (records 1
   Critical + 5 Important final-review findings, all fixed and re-verified —
@@ -101,9 +113,9 @@ installed globally and should be active by default ("normal mode" disables).
   a genuine Critical bug no per-task review could see: `react-force-graph-2d`
   silently mutates the graph data it's handed, which broke topic-cluster
   filtering and caused a per-keystroke re-layout; see "Process notes" further
-  down for the actual lesson). This ledger will be deleted once the Phase 6
-  commit lands (its record then lives in git history), matching every prior
-  phase.
+  down for the actual lesson). This ledger was deleted once the Phase 6
+  commit (`2875778`) landed — its record now lives in git history, matching
+  every prior phase.
 - Gotchas: `docs/GOTCHAS.md` — Phase 2 added two load-bearing ones (SDK
   session resume is scoped to `cwd`, `fs.symlink('', ...)` doesn't throw on
   macOS); Phase 3 added two more (`ipcRenderer.invoke` rejects on a
@@ -170,9 +182,9 @@ scroll/pinch zoom, 0.5x-4x, double-click to reset) and confirmed working
 before the commit landed.
 
 Phase 6 is code-complete, automated-gates-clean (113 tests, zero-warning
-build), and staged — **pending the user's manual walkthrough** (not yet
-run as of this writing, same "don't assume it works just because gates are
-clean" caveat as every prior phase). The implementation went through an
+build), and committed as `2875778` — **pending the user's manual
+walkthrough** (not yet run as of this writing, same "don't assume it works
+just because gates are clean" caveat as every prior phase). The implementation went through an
 unusually thorough automated verification pass of its own: three separate
 Playwright-driven real-Electron-app sessions across Tasks 4, 5, and the
 final-review fix round, including a genuine quantitative before/after
@@ -265,7 +277,27 @@ structurally correct, but nobody has actually watched it render.
   a per-keystroke physics re-heat) caught only by the final whole-branch
   review, fixed by memoizing a copied payload instead of passing React
   state arrays directly into the library. See Gotchas for the full story.
-- 113 tests, clean typecheck/lint/build.
+- **Phase 7**: 7 starter sections seeded on first launch by
+  `seedStarterSections` (`src/main/starterSections.ts`, called
+  fire-and-forget from `index.ts`, never blocks `createWindow()`) — Writing,
+  Paper Summarizer, Deep Research, Coding, Learn, Interview Prep, Internship
+  Tracker — each with its own tool policy, default model, skills (installed
+  via the existing skill installer, extended this phase to support
+  `github.com/owner/repo/tree/<ref>/<path>` subpath URLs for multi-skill
+  repos), and orchestration `extraStartupPrompt`. CV storage: upload once,
+  reused by Interview Prep's questionnaire generation. A caveman quick-
+  switch toggle in `ChatView.tsx`'s header (checks/toggles attachment via
+  the existing skill attach/detach IPC, no new schema). **Also, found only
+  through live use after the planned work shipped: a real security
+  incident** (a section read the user's actual home directory, unprompted)
+  and its fix — a new path-confinement layer in `canUseTool`
+  (`isToolCallAllowed`/`realpathOrNearest`, `src/main/agent.ts`), which
+  took four review-and-fix rounds to actually close. Full story in
+  `docs/GOTCHAS.md`'s Phase 7 section and `CLAUDE.md` Hard Rule 6 — this is
+  the single most important thing to understand about this codebase's
+  current security posture before extending any section that has
+  `runCode`/`writeFiles` on.
+- 158 tests, clean typecheck/lint/build.
 
 **Known gaps, deliberately deferred (not bugs, scope decisions):**
 - No section editing after creation (name/icon/color/tool-policy/model/skills
@@ -327,23 +359,24 @@ structurally correct, but nobody has actually watched it render.
   overlapping runs could hand the same note path to two different chats
   before either finishes writing.
 
-## What's next: Phase 7
+## What's next: Phase 8
 
-Per `CLAUDE.md`'s "Later phases" list and spec §11: starter sections
-(Writing, Paper Summarizer, Deep Research, Coding, Learn, Interview Prep,
-Internship Tracker — see the Longer-term queue below for the full list)
-and custom skills. No design work has started on this — unlike Phase 6,
-which had a specific spec §7 screen to build, "starter sections" is really
-several independent pieces of content/config rather than one cohesive
-feature, so the brainstorm for whoever picks this up should probably start
-by deciding how to decompose it into separate plans (per-section, or
-grouped) rather than treating it as a single Phase 7 plan the way every
-phase so far has been one plan. The section *mechanism* itself has existed
-since Phase 2, so nothing here is blocked on new infrastructure — it's
-content and configuration work, not a new architectural capability like
-Phase 6's vault-parsing-from-disk was.
+Per `CLAUDE.md`'s "Later phases" list and spec §11: the 3 custom skills
+(notebooklm wrapping `teng-lin/notebooklm-py`, yt-video-search via
+yt-dlp, yt-research-pipeline) deferred out of Phase 7's scope-down, and
+the Internship Tracker panel (spec §11 flags this as possibly deserving
+its own dedicated panel, not just a section). No design work has started
+on either.
 
-Process: same as Phases 1-6 — brainstorm/design → writing-plans →
+Before any of that: **the SDK's real OS-level `sandbox` option remains
+unevaluated** (see `CLAUDE.md` Hard Rule 6, `docs/GOTCHAS.md`'s Phase 7
+section) — `Bash` has the same unconfined filesystem reach as Claude Code
+running directly on this Mac for any `runCode: true` section, and that's
+most of the starter sections. Worth scoping as its own small piece of work
+before leaning further into sections that use Bash heavily, rather than
+letting it sit as a known gap indefinitely.
+
+Process: same as Phases 1-7 — brainstorm/design → writing-plans →
 subagent-driven execution (Opus 5 = integration/design-heavy tasks, Sonnet 5
 = well-specified tasks, task review + final whole-branch review, no commits
 until explicit approval at the end). **The user has said "subagent driven
@@ -354,7 +387,19 @@ two different decisions: skip asking which execution mode once the user
 says to proceed, but still confirm they want a freshly-written plan executed
 at all before dispatching Task 1 — do not conflate the two again.**
 
-**Process notes for whoever runs Phase 7, refined five times now (Phase 2 → 3 → 4 → 5 → 6):**
+**Process notes for whoever runs Phase 8, refined six times now (Phase 2 → 3 → 4 → 5 → 6 → 7):**
+- **A security-critical filesystem/permissions check needs review rounds
+  until a round finds nothing new, not a fixed number of rounds.** Phase
+  7's path-confinement fix (`isToolCallAllowed` in `agent.ts`) went through
+  four full review cycles, and rounds 1 through 4 each found a genuinely
+  new, real bypass in the same ~150-line function — a `~`-expansion
+  bypass, a dangling-symlink bypass, a filesystem-case-insensitivity
+  bypass (only visible when tested against the app's actual case-
+  insensitive data volume, not `/tmp`), then two final hardening gaps.
+  "Reviewed and fixed once" was not sufficient for any of the first three
+  rounds; only stop dispatching another round once one comes back with
+  nothing beyond confirmed non-issues. See `docs/GOTCHAS.md`'s Phase 7
+  section for the full incident and fix history.
 - **A final whole-branch review is not a formality even when every individual
   task was cleanly approved.** Phase 6 broke Phase 5's pattern of "every task
   needs its own fix round" — all 5 tasks were approved with only Minor
@@ -469,19 +514,15 @@ at all before dispatching Task 1 — do not conflate the two again.**
   ` ``` ` lines with `awk` up to the target heading and confirm an even
   total.
 
-## Longer-term queue (from spec + user asks across Phase 1-6 sessions)
+## Longer-term queue (from spec + user asks across Phase 1-7 sessions)
 
-- Starter sections (Phase 7, not yet): Writing (humanizer, beautiful-prose),
-  Paper Summarizer, Deep Research, Coding (superpowers, everything-claude-code,
-  karpathy, codegraph), Learn (7-prompt Learning Playbook → PDF study packs,
-  spec Appendix A), Interview Prep (JD+CV → questionnaire PDF; AI-Engineer
-  baseline: LLM/agent evaluation, token optimization, latency, gateways,
-  guardrails), Internship Tracker (~95-company watchlist, SimplifyJobs repo +
-  InternDock sources, OPT/visa field). The section *mechanism* exists (Phase
-  2), so these could technically be hand-created early via the builder if the
-  user wants to start using them before Phase 7 formally seeds them — ask
-  before doing this proactively, it's their call on sequencing.
 - Custom skills to build: notebooklm (wraps teng-lin/notebooklm-py),
   yt-video-search (yt-dlp), yt-research-pipeline.
-- Caveman as per-section toggle (ON: Coding, Internship Tracker; OFF: prose
-  sections).
+- Internship Tracker panel (spec §11 flags this as possibly deserving its
+  own dedicated panel, not just a section — the section version shipped in
+  Phase 7, this is about whether it needs more than that).
+- Evaluate and enable the SDK's real OS-level `sandbox` option so `Bash` is
+  actually path-confined (currently documented as unconfined by design —
+  see `CLAUDE.md` Hard Rule 6). Needs verifying `pdf`/`notebooklm` skills,
+  which need real process execution and network access, still work under
+  it before flipping it on.

@@ -367,3 +367,98 @@ workaround here at the end of each session.
   Phase 7 should seriously consider `/run-skill-generator` to capture this
   as a proper project skill** — the iteration cost of rediscovering this
   same two-false-starts sequence every phase is real and avoidable.
+
+## Phase 7 (2026-08-06)
+
+### The tool-policy lockdown restricted WHICH tools, never WHERE they could look — a model read the user's real home directory
+- **Problem (live security incident, not a test finding):** a chat in the
+  Deep Research section read files from the user's actual
+  `~/Documents/Hyperspectral results/` folder, unprompted, mid-task. Every
+  phase since Phase 2 had treated the four-layer tool-policy lockdown
+  (`tools` allow-list, `settingSources: ['project']`, `disallowedTools`,
+  `canUseTool` backstop) as the load-bearing security boundary — and it is,
+  for *which tool names* a section can call. But `cwd` was only ever a
+  process/tool **starting** directory, never an OS-level jail: `Read`,
+  `Write`, `Edit`, `Glob`, and `Grep` could always target any absolute path
+  the OS user account could reach, regardless of `cwd`, because nothing
+  ever inspected the path *arguments* those tools were called with.
+- **Fix:** a new `isToolCallAllowed()` (exported, pure, directly
+  unit-tested against real temp directories — see `src/main/agent.ts`)
+  wired into `canUseTool`, checking every `Read`/`Write`/`Edit`/`Glob`/
+  `Grep` path argument against three allowed roots (`cwd`, `skillsRoot`
+  read-only, `pdfOutputDir` — the vault's `PDFs/Generated`, the one vault
+  location a model may write into directly). **`Bash` cannot be
+  path-confined this way** — `input.command` is an arbitrary shell string,
+  no static check can bound it — so any section with `runCode: true` still
+  has the same filesystem reach as running Claude Code directly on this
+  Mac. The SDK does expose a real OS-level `sandbox` option that could
+  actually confine Bash; not enabled yet, deferred as separate follow-up
+  work (needs verifying `pdf`/`notebooklm` skills still function under it).
+- **This took four full review-and-fix rounds, each finding a genuinely
+  new, real bypass — not diminishing returns, not paranoia:**
+  1. First fix: lexical `resolve(cwd, pathArg)` + prefix-check. **Bypassed
+     immediately** — `~`-prefixed paths pass the lexical check, but the
+     *real* SDK tool implementations expand `~` themselves at execution
+     time, on the original unmodified input (`updatedInput: input` echoed
+     the same string back). This reproduced the live incident exactly.
+     Fixed by rejecting any `~`-prefixed path argument outright — never
+     expand-then-check.
+  2. Second fix added symlink resolution. **Bypassed by a dangling
+     symlink** — the resolver used `existsSync()`, which follows symlinks
+     and can't distinguish "doesn't exist" from "is a symlink to something
+     that doesn't exist yet," so `Write` through a not-yet-resolved
+     symlink slipped past containment entirely and created the target file
+     wherever the link actually pointed.
+  3. Third fix switched to `lstatSync`/`readlinkSync` (never `existsSync`)
+     specifically to catch dangling symlinks. **Bypassed by filename
+     case** — the section workspace lives on Axon's real data volume
+     (APFS, case-INSENSITIVE by default on macOS), and Node's non-native
+     `fs.realpathSync` does not canonicalize case, so `Write` to
+     `cwd/claude.md` or `cwd/.CLAUDE/settings.json` sailed past a
+     case-sensitive string comparison and silently collided with the real
+     `CLAUDE.md`/`.claude/settings.json` — verified empirically on the
+     app's actual data volume, not `/tmp`.
+  4. Fourth fix made the protected-config check case-insensitive and
+     depth-independent (matches `.claude`/`CLAUDE.md`/`CLAUDE.local.md`/
+     `.mcp.json` anywhere under `cwd`, not just at its root), added
+     circular-symlink detection (`a → b → a` was an unguarded infinite
+     recursion / stack overflow — fail-closed via the SDK's own
+     `canUseTool` error handling, but fixed cleanly with a `seen` set
+     anyway), and stopped folding `EACCES`/`ELOOP` into the same "doesn't
+     exist" branch as `ENOENT` (an unreadable intermediate directory was
+     being silently treated as absent, which is fail-OPEN in exactly the
+     case that should fail closed). This round's own review then found
+     two more hardening gaps closed in the same pass: the protected-config
+     check ran only on the *resolved* path, so a symlink placed at
+     `cwd/.claude` pointing at an otherwise-allowed root would evade it
+     (fixed by checking both the resolved and the pre-resolution lexical
+     path); and `Glob`'s `pattern` field could hide `..` inside a brace
+     group (`{../../..,x}/**`) that `path.resolve()` can't normalize
+     (not exploitable against the actual shipped Glob tool, verified live,
+     but fixed with an outright rejection of brace characters rather than
+     relying on undocumented SDK tool behavior to keep it safe).
+  A dedicated review pass in round 4 specifically checked whether the
+  *general* `cwd`/`skillsRoot`/`pdfOutputDir` containment check
+  (`isWithinRoot`, separate from the protected-config check) shared the
+  same case-insensitivity flaw — it does not, and this is structural, not
+  luck: the protected-config check is a **deny**-list, so a case mismatch
+  makes it silently miss (fail-open); the containment check is an
+  **allow**-list, so a case mismatch can only ever make it fail closed
+  (harmless over-denial, not a bypass). Confirmed with a 109,440-variant
+  brute-force Unicode-normalization probe finding zero collisions
+  `.toLowerCase()` doesn't already catch.
+- **The actual lesson, for any future path-confinement code in this
+  project:** a real OS filesystem has far more surface area than "resolve
+  a path and check a string prefix" accounts for — symlinks (including
+  dangling ones), filesystem case-sensitivity (which varies by volume and
+  isn't visible from the code, only from testing on the real deployment
+  target), and infinite-recursion edge cases (circular symlinks) are not
+  hypothetical edge cases here, they were each independently exploitable
+  in successive "fixed" versions of the same ~150-line function. Do not
+  treat a security-critical filesystem check as done after one clean
+  review — dispatch review rounds until a round finds nothing new, not
+  until a fixed number of rounds has passed. See
+  `WORKSPACE_BOUNDARY_INSTRUCTION` in `agent.ts` for the accompanying
+  system-prompt-level instruction, explicitly documented in its own
+  comment as defense-in-depth, NOT a security boundary — a model can
+  simply ignore it; only `canUseTool`'s path-confinement is real.

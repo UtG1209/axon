@@ -8,6 +8,7 @@ import { registerIpc } from './ipc'
 import { ensureSectionWorkspace, sectionWorkspaceDir } from './skillManager'
 import { ensureVault } from './vault'
 import { realVaultSyncDeps } from './vaultSync'
+import { seedStarterSections } from './starterSections'
 
 let win: BrowserWindow | null = null
 
@@ -81,6 +82,15 @@ app.whenReady().then(async () => {
   // Sweep those to 'failed' on startup so SectionBuilder's retry action can
   // pick them back up instead of them silently blocking forever.
   store.markStuckInstallsFailed()
+
+  // Fire-and-forget (never awaited) so a slow/stuck skill download can never
+  // delay createWindow() below — seedStarterSections is fully awaited
+  // internally (deterministic/testable in isolation) but this call site
+  // deliberately doesn't await it, mirroring how ensureVault's failure mode
+  // is "logged, never fatal" a few lines above.
+  void seedStarterSections(store, { fetchImpl: fetch }, sectionsRoot, skillsRoot).catch((e: unknown) => {
+    console.error('seedStarterSections failed', e)
+  })
 
   registerIpc({
     ipcMain,

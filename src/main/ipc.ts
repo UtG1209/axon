@@ -313,7 +313,9 @@ export function registerIpc(deps: {
             tools,
             disallowedTools,
             skills,
-            extraStartupPrompt: section.extraStartupPrompt
+            extraStartupPrompt: section.extraStartupPrompt,
+            skillsRoot,
+            pdfOutputDir: join(vaultPath, 'PDFs', 'Generated')
           },
           {
             onDelta: (t) => {

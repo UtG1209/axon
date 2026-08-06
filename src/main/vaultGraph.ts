@@ -8,6 +8,7 @@ export interface ParsedNote {
   body: string
   topics: string[]
   visuals: string[]
+  pdfs: string[]
 }
 
 interface FileRef {
@@ -60,6 +61,13 @@ function splitFrontmatter(
 // `|` alias or `#` heading-link, matching only the link target itself.
 const WIKILINK_RE = /(?<!!)\[\[([^\]|#\n]+)\]\]/g
 const EMBED_RE = /!\[\[Visuals\/([^\]]+)\]\]/g
+// Mirrors EMBED_RE exactly — a PDF the agent saved to PDFs/Generated/ only
+// becomes a graph node/edge if the note body actually embeds it this way
+// (matching the Visuals/ convention already established, not a directory
+// scan of PDFs/Generated/ itself — every other node type in this graph is
+// derived from note content, not bare filesystem listings, and PDFs stay
+// consistent with that rather than introducing a second discovery mechanism).
+const PDF_EMBED_RE = /!\[\[PDFs\/Generated\/([^\]]+)\]\]/g
 
 function extractWikilinks(body: string): string[] {
   const seen = new Set<string>()
@@ -74,6 +82,14 @@ function extractVisualEmbeds(body: string): string[] {
   EMBED_RE.lastIndex = 0
   let m: RegExpExecArray | null
   while ((m = EMBED_RE.exec(body))) seen.add(m[1].trim())
+  return [...seen]
+}
+
+function extractPdfEmbeds(body: string): string[] {
+  const seen = new Set<string>()
+  PDF_EMBED_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = PDF_EMBED_RE.exec(body))) seen.add(m[1].trim())
   return [...seen]
 }
 
@@ -109,7 +125,8 @@ export async function parseVaultNotes(
         title: titleMatch[1].trim(),
         body: split.body,
         topics: extractWikilinks(split.body),
-        visuals: extractVisualEmbeds(split.body)
+        visuals: extractVisualEmbeds(split.body),
+        pdfs: extractPdfEmbeds(split.body)
       })
     } catch {
       skipped += 1
@@ -136,11 +153,11 @@ export interface Graph {
 
 /**
  * Builds the node/edge graph from parsed notes. IDs are prefixed by type
- * (`note:`, `topic:`, `visual:`) so a topic that happens to share text with
- * a chat title, or a visual filename, can never collide with it. Edges are
- * always chat-note → topic or chat-note → visual (design spec §4) — never
- * topic-to-topic or visual-to-visual, since nothing in the current note
- * format produces those relationships.
+ * (`note:`, `topic:`, `visual:`, `pdf:`) so a topic that happens to share
+ * text with a chat title, or a visual/PDF filename, can never collide with
+ * it. Edges are always chat-note → topic, chat-note → visual, or
+ * chat-note → pdf (design spec §4) — never topic-to-topic or similar,
+ * since nothing in the current note format produces those relationships.
  */
 export function buildGraph(notes: ParsedNote[]): Graph {
   const nodes = new Map<string, GraphNode>()
@@ -165,6 +182,12 @@ export function buildGraph(notes: ParsedNote[]): Graph {
       const visualId = `visual:${visual}`
       if (!nodes.has(visualId)) nodes.set(visualId, { id: visualId, type: 'visual', label: visual })
       edges.push({ source: noteId, target: visualId })
+    }
+
+    for (const pdf of note.pdfs) {
+      const pdfId = `pdf:${pdf}`
+      if (!nodes.has(pdfId)) nodes.set(pdfId, { id: pdfId, type: 'pdf', label: pdf })
+      edges.push({ source: noteId, target: pdfId })
     }
   }
 

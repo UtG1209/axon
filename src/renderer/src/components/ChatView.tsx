@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, modelLabel, type Chat, type Message, type Section } from '../lib/api'
+import {
+  api,
+  CAVEMAN_SOURCE_URL,
+  modelLabel,
+  type Chat,
+  type Message,
+  type Section
+} from '../lib/api'
 import { AddContextModal } from './AddContextModal'
 import { ArtifactsPane } from './artifacts/ArtifactsPane'
 import { Composer } from './Composer'
@@ -45,6 +52,12 @@ export function ChatView({
     messages: []
   })
   const [model, setModel] = useState(section.defaultModel)
+  const [caveman, setCaveman] = useState<
+    | { status: 'loading' }
+    | { status: 'busy' }
+    | { status: 'off' }
+    | { status: 'on'; skillId: number }
+  >({ status: 'loading' })
   const [addContextOpen, setAddContextOpen] = useState(false)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   /** chatId -> id of the assistant message receiving deltas (negative until adopted) */
@@ -110,6 +123,56 @@ export function ChatView({
       alive = false
     }
   }, [chatId])
+
+  // --- caveman toggle: reflects this section's current attachment state ---
+  useEffect(() => {
+    let alive = true
+    void Promise.resolve().then(async () => {
+      if (!alive) return
+      setCaveman({ status: 'loading' })
+      try {
+        const skills = await api.skillListForSection(section.id)
+        if (!alive) return
+        const found = skills.find((s) => s.sourceUrl === CAVEMAN_SOURCE_URL)
+        setCaveman(found ? { status: 'on', skillId: found.id } : { status: 'off' })
+      } catch {
+        if (alive) setCaveman({ status: 'off' })
+      }
+    })
+    return () => {
+      alive = false
+    }
+  }, [section.id])
+
+  const onToggleCaveman = useCallback(async () => {
+    if (caveman.status === 'loading' || caveman.status === 'busy') return
+    const previous = caveman
+    setCaveman({ status: 'busy' })
+    try {
+      if (previous.status === 'on') {
+        await api.skillDetach(section.id, previous.skillId)
+        setCaveman({ status: 'off' })
+      } else {
+        // skillInstall dedupes by sourceUrl — if caveman is already installed
+        // for a different section, this resolves instantly with that same
+        // row instead of re-downloading (same behavior Section Builder's
+        // own skill-add flow already relies on).
+        const skill = await api.skillInstall({ name: 'caveman', sourceUrl: CAVEMAN_SOURCE_URL })
+        if (skill.status !== 'installed') {
+          setCaveman({ status: 'off' })
+          return
+        }
+        const res = await api.skillAttach(section.id, skill.id)
+        setCaveman(res.ok ? { status: 'on', skillId: skill.id } : { status: 'off' })
+      }
+    } catch (e: unknown) {
+      // ipcRenderer.invoke rejects on any main-process throw (GOTCHAS.md) —
+      // fall back to the pre-toggle state rather than leaving the button
+      // stuck on 'busy' forever.
+      console.error('caveman toggle failed', e)
+      setCaveman(previous)
+    }
+  }, [caveman, section.id])
 
   // --- stream subscriptions (registered once) ------------------------------
   useEffect(() => {
@@ -336,6 +399,19 @@ export function ChatView({
               <span className="font-display text-2xs font-medium uppercase tracking-[0.14em] text-muted">
                 {modelLabel(activeModel)}
               </span>
+              {caveman.status !== 'loading' && (
+                <button
+                  type="button"
+                  onClick={() => void onToggleCaveman()}
+                  disabled={caveman.status === 'busy'}
+                  title="Toggle terse (caveman) replies for this section"
+                  className={`font-display text-2xs font-medium uppercase tracking-[0.14em] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    caveman.status === 'on' ? 'text-accent' : 'text-muted hover:text-primary'
+                  }`}
+                >
+                  Caveman {caveman.status === 'on' ? 'On' : 'Off'}
+                </button>
+              )}
               {artifacts.length > 0 && (
                 <button
                   type="button"

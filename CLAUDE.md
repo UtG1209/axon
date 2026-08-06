@@ -69,8 +69,25 @@ Phase 6 design + plan: `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph
   handed in place, which silently broke topic-cluster filtering and caused
   the graph to re-heat on every keystroke until fixed with a memoized,
   copied `graphData`.
-- Later phases: starter sections + custom skills, Internship Tracker panel
-  (see spec §11).
+- **Phase 7 — DONE, pending user's manual verification**: 7 starter
+  sections pre-seeded on first launch (Writing, Paper Summarizer, Deep
+  Research, Coding, Learn, Interview Prep, Internship Tracker) with their
+  tool policies, default models, skills, and orchestration prompts; CV
+  storage (upload once, reused by Interview Prep); a caveman quick-switch
+  toggle in the chat header. Also includes a **genuine security incident
+  and fix**, found via live use, not testing: a section read files from
+  the user's real home directory, unprompted, because the tool-policy
+  lockdown only ever restricted *which* tools a section could call, never
+  *where* those tools could look. Fixed with a new path-confinement layer
+  in `canUseTool` (`isToolCallAllowed`/`realpathOrNearest` in
+  `src/main/agent.ts`) — see Hard Rule 6 below and `docs/GOTCHAS.md`'s
+  Phase 7 section for the full four-round fix history (each round's
+  review found a genuinely new bypass: a `~`-expansion bypass, a dangling-
+  symlink bypass, a filesystem-case-insensitivity bypass, then two final
+  hardening gaps). `Bash` remains fundamentally unconfined by this — see
+  Hard Rule 6.
+- Later phases: custom skills (notebooklm, yt-video-search,
+  yt-research-pipeline), Internship Tracker panel (see spec §11).
 
 ## Tech Stack
 
@@ -89,13 +106,18 @@ Phase 6 design + plan: `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph
 ```
 src/main/       index.ts (wiring, ensureVault at startup) · agent.ts (SDK
                 adapter, per-section policy, artifact-format system-prompt
-                instruction) · auth.ts · ipc.ts · store.ts (sections/skills/
-                chats/vault_fts FTS5 index — no artifacts table, removed
-                Phase 5) · toolPolicy.ts (policy → SDK tool lists) ·
-                skillManager.ts (install/symlink pipeline) · vault.ts (vault
-                dir/note-path/cleanup) · vaultSync.ts (note formatting, topic
-                extraction, syncChat) · vaultGraph.ts (Phase 6: vault parsing
-                → node/edge graph, Electron-free, never crashes on a bad file)
+                instruction, `isToolCallAllowed`/`realpathOrNearest`: real
+                filesystem path-confinement for Read/Write/Edit/Glob/Grep —
+                see Hard Rule 6) · auth.ts · ipc.ts · store.ts (sections/
+                skills/chats/vault_fts FTS5 index — no artifacts table,
+                removed Phase 5) · toolPolicy.ts (policy → SDK tool lists) ·
+                skillManager.ts (install/symlink pipeline, GitHub subpath
+                installs since Phase 7) · starterSections.ts (Phase 7:
+                seedStarterSections, the 7 starter sections' policies/
+                prompts) · vault.ts (vault dir/note-path/cleanup) ·
+                vaultSync.ts (note formatting, topic extraction, syncChat) ·
+                vaultGraph.ts (Phase 6: vault parsing → node/edge graph,
+                Electron-free, never crashes on a bad file)
 src/preload/    index.ts (contextBridge → window.axon, typed) + index.d.ts
 src/renderer/   src/App.tsx · components/ (AuthSetup, ChatSidebar — owns the
                 Sync-to-vault button + Brain link, ChatView, MessageList,
@@ -146,6 +168,27 @@ terminal — it's interactive).
    loading/empty/error states. Tokens live in `theme.css` → tailwind config.
 5. Main-process modules stay Electron-free and dependency-injected so Vitest runs
    without Electron.
+6. **A section's tools are confined to files, not just tool names.** Rule 3's
+   four layers gate *which* tools a section can call; they never gated
+   *where* those tools could look — `cwd` was always just a process starting
+   directory, not an OS-level jail, until Phase 7 caught a section reading
+   the user's real home directory unprompted (`docs/GOTCHAS.md`'s Phase 7
+   section has the full incident and four-round fix history). `canUseTool`
+   in `src/main/agent.ts` now also calls `isToolCallAllowed`, which confines
+   every `Read`/`Write`/`Edit`/`Glob`/`Grep` path argument to `cwd` (plus
+   `skillsRoot`, read-only, and the vault's `PDFs/Generated`, write-only) —
+   this is real path confinement, symlink- and case-aware, unit-tested
+   against real temp directories, and it is THE security boundary for those
+   five tools. **`Bash` is NOT and cannot be confined this way** —
+   `input.command` is an arbitrary shell string with no reliable static
+   check — so any section with `runCode: true` has the same filesystem
+   reach as running Claude Code directly on this Mac, full stop; the SDK's
+   real OS-level `sandbox` option could fix this but isn't enabled yet
+   (needs verifying `pdf`/`notebooklm` skills still work under it — real
+   follow-up work). `WORKSPACE_BOUNDARY_INSTRUCTION` in `agent.ts` is a
+   system-prompt-level nudge on top of all this, explicitly documented as
+   defense-in-depth, NOT a security boundary — never treat it as one when
+   reasoning about whether a section is actually safe.
 
 ## Workflow (mandatory, same as all user projects)
 

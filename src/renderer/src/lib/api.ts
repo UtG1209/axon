@@ -95,6 +95,13 @@ export const MODELS: ModelOption[] = [
 
 export const DEFAULT_MODEL = 'claude-sonnet-5'
 
+// Must stay byte-identical to src/main/starterSections.ts's CAVEMAN_SOURCE_URL
+// — this file keeps its own independent copy of the constant rather than
+// importing main-process code into the renderer bundle, same pattern as
+// every shared shape in this file (Section/Chat/Message, etc.).
+export const CAVEMAN_SOURCE_URL =
+  'https://github.com/JuliusBrussee/caveman/tree/main/skills/caveman'
+
 export function modelLabel(id: string): string {
   return MODELS.find((m) => m.id === id)?.label ?? id
 }
