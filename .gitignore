@@ -8,3 +8,4 @@ out
 dashboard/node_modules/
 dashboard/.env
 /AssistantVault/
+scripts/sandbox-eval/.token.env

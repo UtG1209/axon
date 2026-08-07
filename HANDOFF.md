@@ -359,22 +359,61 @@ structurally correct, but nobody has actually watched it render.
   overlapping runs could hand the same note path to two different chats
   before either finishes writing.
 
-## What's next: Phase 8
+## What's next: Phase 8 — DONE (evaluation only, nothing wired into the app)
 
-Per `CLAUDE.md`'s "Later phases" list and spec §11: the 3 custom skills
-(notebooklm wrapping `teng-lin/notebooklm-py`, yt-video-search via
-yt-dlp, yt-research-pipeline) deferred out of Phase 7's scope-down, and
-the Internship Tracker panel (spec §11 flags this as possibly deserving
-its own dedicated panel, not just a section). No design work has started
-on either.
+Phase 8 was a disposable research spike, not an app-facing phase: it
+evaluated the Claude Agent SDK's real OS-level `sandbox` option against
+nine scenarios (filesystem confinement, network confinement, the
+`dangerouslyDisableSandbox` escape hatch, coexistence with Axon's real
+`canUseTool`/`isToolCallAllowed`, `pip install` under sandbox, and the
+real `pdf`/`notebooklm` skills) to answer the question Phase 7 left open
+in `CLAUDE.md` Hard Rule 6: can `sandbox` actually close the
+`Bash`-is-unconfined gap. **Verdict: go** — no blocker found; the one
+open item is the `notebooklm` skill, recorded INCONCLUSIVE (it requires
+interactive human Google login, which no headless harness can drive —
+an environmental limitation of the test, not a sandbox failure). Full
+findings: `docs/GOTCHAS.md`'s Phase 8 section. Design + plan:
+`docs/superpowers/specs/2026-08-07-axon-phase8-sandbox-eval-design.md`,
+`docs/superpowers/plans/2026-08-07-axon-phase8-sandbox-eval.md`. Nothing
+in `src/main/agent.ts`/`toolPolicy.ts` changed — per the plan's Global
+Constraints, this phase only evaluated the option in a standalone harness
+(`scripts/sandbox-eval/`, kept in the repo — see the GOTCHAS.md entry for
+why); Hard Rule 6's substance (Bash is unconfined) is still accurate today.
 
-Before any of that: **the SDK's real OS-level `sandbox` option remains
-unevaluated** (see `CLAUDE.md` Hard Rule 6, `docs/GOTCHAS.md`'s Phase 7
-section) — `Bash` has the same unconfined filesystem reach as Claude Code
-running directly on this Mac for any `runCode: true` section, and that's
-most of the starter sections. Worth scoping as its own small piece of work
-before leaning further into sections that use Bash heavily, rather than
-letting it sit as a known gap indefinitely.
+## What's next: Phase 9
+
+Three candidates, no design work started on any of them:
+1. **Actually wire `sandbox` into `agent.ts`/`toolPolicy.ts` for real
+   sections** — newly unblocked by Phase 8's go verdict. This is real
+   production work, not a repeat of the evaluation: needs a design for how
+   `sandbox` config (allowWrite/denyRead/network allowlist/
+   allowUnsandboxedCommands) maps onto the existing per-section
+   `readFiles`/`writeFiles`/`runCode`/`web` policy model in
+   `computeToolAccess`, plus an interactive manual check of the
+   `notebooklm` skill specifically (Phase 8 couldn't complete that check
+   headlessly) before enabling it for any section that uses that skill.
+   **Also settle three things Phase 8's post-review fix wave and final
+   re-review surfaced (all in `docs/GOTCHAS.md`'s Phase 8 section):**
+   (a) `toolPolicy.ts`'s `ALL_TOOLS` has no `Skill` entry, so no section can
+   invoke its attached skills through the SDK's `Skill` tool — only read
+   them as files; decide whether that's intended or a latent bug before
+   building on it. (b) **If (a) gets fixed by adding `Skill` to
+   `ALL_TOOLS`, that alone reopens the Hard Rule 3 auto-approve bypass**:
+   the SDK's `skills: [...]` option silently injects `Skill(<name>)` into
+   `--allowedTools` under the hood, so `Skill` calls arrive at `canUseTool`
+   pre-approved by the SDK itself, not gated by Axon's own
+   `allowedTools: []` — proven live during Phase 8's final review. `Skill`
+   needs its own explicit `canUseTool` handling before it's ever added to
+   `ALL_TOOLS`, not the same "just add it to the array" treatment as the
+   other seven tools. (c) `WebFetch`/`WebSearch` were never tested under
+   `sandbox`, so whether a `web: true` section's in-process fetches are
+   confined by `sandbox.network.allowedDomains` at all is unknown — verify
+   before enabling `sandbox` on any `web: true` section.
+2. Per `CLAUDE.md`'s "Later phases" list and spec §11: the 3 custom skills
+   (notebooklm wrapping `teng-lin/notebooklm-py`, yt-video-search via
+   yt-dlp, yt-research-pipeline) deferred out of Phase 7's scope-down.
+3. The Internship Tracker panel (spec §11 flags this as possibly
+   deserving its own dedicated panel, not just a section).
 
 Process: same as Phases 1-7 — brainstorm/design → writing-plans →
 subagent-driven execution (Opus 5 = integration/design-heavy tasks, Sonnet 5
@@ -387,7 +426,7 @@ two different decisions: skip asking which execution mode once the user
 says to proceed, but still confirm they want a freshly-written plan executed
 at all before dispatching Task 1 — do not conflate the two again.**
 
-**Process notes for whoever runs Phase 8, refined six times now (Phase 2 → 3 → 4 → 5 → 6 → 7):**
+**Process notes for whoever runs Phase 9, refined six times now (Phase 2 → 3 → 4 → 5 → 6 → 7):**
 - **A security-critical filesystem/permissions check needs review rounds
   until a round finds nothing new, not a fixed number of rounds.** Phase
   7's path-confinement fix (`isToolCallAllowed` in `agent.ts`) went through

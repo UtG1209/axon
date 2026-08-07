@@ -184,8 +184,11 @@ terminal — it's interactive).
    check — so any section with `runCode: true` has the same filesystem
    reach as running Claude Code directly on this Mac, full stop; the SDK's
    real OS-level `sandbox` option could fix this but isn't enabled yet
-   (needs verifying `pdf`/`notebooklm` skills still work under it — real
-   follow-up work). `WORKSPACE_BOUNDARY_INSTRUCTION` in `agent.ts` is a
+   (confirmed viable in a standalone harness — see `docs/GOTCHAS.md`'s
+   Phase 8 section and
+   `docs/superpowers/specs/2026-08-07-axon-phase8-sandbox-eval-design.md`
+   — wiring it into `agent.ts` for real is its own future phase).
+   `WORKSPACE_BOUNDARY_INSTRUCTION` in `agent.ts` is a
    system-prompt-level nudge on top of all this, explicitly documented as
    defense-in-depth, NOT a security boundary — never treat it as one when
    reasoning about whether a section is actually safe.
