@@ -86,7 +86,33 @@ Phase 6 design + plan: `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph
   symlink bypass, a filesystem-case-insensitivity bypass, then two final
   hardening gaps). `Bash` remains fundamentally unconfined by this — see
   Hard Rule 6.
-- Later phases: custom skills (notebooklm, yt-video-search,
+- **Phase 8 — DONE**: a throwaway evaluation (no production code) of whether
+  the Agent SDK's real `sandbox` option could confine `Bash` on this Mac.
+  Harness kept at `scripts/sandbox-eval/`. Verdict: GO — the sandbox starts
+  with zero extra dependencies, `allowWrite` genuinely gates writes, and
+  `denyRead` (not `allowWrite`) is what gates reads. Left two open questions
+  it deliberately did not answer: whether `sandbox.network` applies to the
+  in-process `WebFetch`/`WebSearch` tools, and the `Skill`-tool
+  `allowedTools`-injection trap (dormant only because `Skill` is absent from
+  `toolPolicy.ts`'s `ALL_TOOLS` — see `docs/GOTCHAS.md`'s Phase 8 section).
+- **Phase 9 — DONE, pending user's manual verification**: Phase 8's verdict
+  wired into production — `src/main/sandboxPolicy.ts`'s
+  `computeSandboxSettings` is passed as `sandbox` on every `query()`, so
+  `Bash` finally gets real OS-level filesystem confinement (`cwd` +
+  `pdfOutputDir` read/write, `skillsRoot` read-only, `homedir()` denied,
+  project config denied for writes), closing the gap Hard Rule 6 had
+  documented as open since Phase 7. Filesystem only — **Bash's network
+  access stays unconfined, deliberately**. The final whole-branch review
+  found a real cross-cutting hole no single task's diff showed:
+  `allowWrite: [cwd, ...]` handed sandboxed `Bash` write access to
+  `cwd/.claude/settings.json` and `cwd/CLAUDE.md` — the exact
+  self-escalation `isProtectedConfigPath` denies the other five tools —
+  closed with a `denyWrite` glob set. Still needs the manual `notebooklm`
+  interactive-login check in the real app before the confinement is fully
+  trusted for Paper Summarizer / Deep Research / Learn.
+- Later phases: the `Skill`-tool gap + its `allowedTools`-injection trap
+  (the most security-relevant remaining item), custom skills (notebooklm,
+  yt-video-search,
   yt-research-pipeline), Internship Tracker panel (see spec §11).
 
 ## Tech Stack
@@ -111,6 +137,9 @@ src/main/       index.ts (wiring, ensureVault at startup) · agent.ts (SDK
                 see Hard Rule 6) · auth.ts · ipc.ts · store.ts (sections/
                 skills/chats/vault_fts FTS5 index — no artifacts table,
                 removed Phase 5) · toolPolicy.ts (policy → SDK tool lists) ·
+                sandboxPolicy.ts (Phase 9: `computeSandboxSettings` — paths →
+                SDK `SandboxSettings`, the OS-level Bash confinement; the
+                `denyWrite` half mirrors agent.ts's `isProtectedConfigPath`) ·
                 skillManager.ts (install/symlink pipeline, GitHub subpath
                 installs since Phase 7) · starterSections.ts (Phase 7:
                 seedStarterSections, the 7 starter sections' policies/
@@ -179,15 +208,30 @@ terminal — it's interactive).
    `skillsRoot`, read-only, and the vault's `PDFs/Generated`, write-only) —
    this is real path confinement, symlink- and case-aware, unit-tested
    against real temp directories, and it is THE security boundary for those
-   five tools. **`Bash` is NOT and cannot be confined this way** —
-   `input.command` is an arbitrary shell string with no reliable static
-   check — so any section with `runCode: true` has the same filesystem
-   reach as running Claude Code directly on this Mac, full stop; the SDK's
-   real OS-level `sandbox` option could fix this but isn't enabled yet
-   (confirmed viable in a standalone harness — see `docs/GOTCHAS.md`'s
-   Phase 8 section and
-   `docs/superpowers/specs/2026-08-07-axon-phase8-sandbox-eval-design.md`
-   — wiring it into `agent.ts` for real is its own future phase).
+   five tools. **`Bash` still can't be path-confined by `isToolCallAllowed`
+   itself** — `input.command` is an arbitrary shell string with no reliable
+   static check — but as of Phase 9, `Bash` gets real OS-level filesystem
+   confinement a different way: `realDeps()`'s `query()` call in
+   `src/main/agent.ts` passes `sandbox: computeSandboxSettings(cwd,
+   skillsRoot, pdfOutputDir)` (`src/main/sandboxPolicy.ts`), which uses the
+   SDK's `SandboxSettings` to enforce, at the OS/syscall level, the same
+   guarantees `isToolCallAllowed` gives the other five tools: `cwd` and
+   `pdfOutputDir` read+write, `skillsRoot` read-only, everything else under
+   the real home directory denied — including the exact incident class this
+   rule exists because of. Live-verified against production-shaped paths
+   actually nested inside the real home directory, including denying
+   `~`-expanded, absolute-path, and `cd`+relative reads outside those three
+   roots (`docs/GOTCHAS.md`'s Phase 9 section has the full verification and
+   two disclosed, deliberately deferred gaps). `denyRead: [homedir()]` is a
+   disclosed scope boundary, not "every path on disk" — `/etc`, `/tmp`,
+   other users' directories, and (the one gap that DOES hold this user's
+   own data) the per-user `/var/folders/<xx>/<yy>/{C,T}` cache/temp tree
+   all stay unconfined for reads. **This is
+   filesystem-only: `Bash`'s network access remains completely unconfined**
+   — no `sandbox.network` config exists anywhere in this codebase,
+   deliberately out of scope for Phase 9 — so a section with `runCode:
+   true` can still make Bash reach any host on the internet, same as
+   running Claude Code directly on this Mac.
    `WORKSPACE_BOUNDARY_INSTRUCTION` in `agent.ts` is a
    system-prompt-level nudge on top of all this, explicitly documented as
    defense-in-depth, NOT a security boundary — never treat it as one when

@@ -1,6 +1,7 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, resolve, sep } from 'node:path'
+import { computeSandboxSettings } from './sandboxPolicy'
 
 export interface TurnHandlers {
   onDelta(t: string): void
@@ -136,20 +137,49 @@ export function createAgent(deps: AgentDeps): Agent {
 // `linkSkillIntoSection`) — hence the second allowed root, `skillsRoot`.
 //
 // IMPORTANT, READ BEFORE TRUSTING THIS AS A FULL SANDBOX: `Bash` is NOT
-// path-confined by any of this. Its `input.command` is an arbitrary shell
-// string (`cat ~/x`, `cd .. && ls`, `find / -name y`, environment-variable
-// tricks) — there is no reliable way to statically parse a shell command and
-// guarantee it never touches a path outside a directory. The Claude Agent SDK
-// this project uses (`@anthropic-ai/claude-agent-sdk`) does expose a real
-// OS-level `sandbox` option (`sdk.d.ts`: `SandboxSettings`, filesystem/network
-// restriction, macOS supported) that could actually confine Bash — evaluating
-// and enabling it (verifying `pdf`/`notebooklm`, which both need real process
-// execution and network access, still function under it) is real follow-up
-// work, not done here. Until that lands, any section with `runCode: true` has
-// the same filesystem reach as running Claude Code directly on this Mac, full
-// stop — already disclosed in Section Builder's "Run code" hint ("Bash — same
-// reach as Claude Code locally"), and the path-confinement below provides
-// that section NO protection at all, regardless of how solid it is.
+// path-confined by any of the checks below (`isToolCallAllowed` has no
+// recognized path argument for it — its `input.command` is an arbitrary
+// shell string, and there is no reliable way to statically parse one and
+// guarantee it never touches a path outside a directory). As of Phase 9,
+// though, `Bash` DOES get real OS-level filesystem confinement a different
+// way: `realDeps()`'s `query()` call below passes `sandbox:
+// computeSandboxSettings(cwd, skillsRoot, pdfOutputDir)` (`sandboxPolicy.ts`),
+// which uses the SDK's `SandboxSettings` (`sdk.d.ts`, macOS supported) to
+// enforce, at the OS/syscall level, the same guarantees `isToolCallAllowed`
+// gives Read/Write/Edit/Glob/Grep: `cwd` and `pdfOutputDir` read+write,
+// `skillsRoot` read-only, everything else denied — including the exact
+// incident class Hard Rule 6 exists because of (a section reading the
+// user's real home directory unprompted). That parity now explicitly
+// includes `isProtectedConfigPath`'s protection below: `denyWrite` carves
+// `.claude/`, `CLAUDE.md`, `CLAUDE.local.md` and `.mcp.json` back out of
+// the `cwd` write grant, at any depth, so sandboxed `Bash` can't write the
+// project config the SDK loads before `canUseTool` ever runs. That gap was
+// live for one review round (`allowWrite: [cwd, ...]` alone) and was found
+// by this phase's final whole-branch review, not by any single task's diff.
+// Live-verified: writes in `cwd`/`pdfOutputDir` succeed, reads in
+// `skillsRoot` succeed, writes in `skillsRoot` are denied, config writes
+// under `cwd` are denied (including a lowercase `claude.md` variant and a
+// nested `sub/.claude/settings.json`), and reads outside all three
+// (including via `~` expansion, `cd`+relative, and files nested in home
+// subdirectories — not just a literal top-level path) are denied,
+// regardless of macOS's `/var`→`/private/var` symlink. As documented on
+// `computeSandboxSettings`, `denyRead: [homedir()]` is a disclosed scope
+// boundary, not "every path on disk" — the real verified gap is this
+// user's own `/var/folders/<xx>/<yy>/{C,T}` per-user cache/temp, which
+// stays readable.
+//
+// **`Bash`'s NETWORK access remains completely unconfined** — no
+// `sandbox.network` config exists anywhere in this codebase — so a section
+// with `runCode: true` can still make Bash reach any host on the internet,
+// same as running Claude Code directly on this Mac. This is a settled,
+// deliberate scope decision, not an open question: the Phase 9 design doc
+// evaluated network confinement and ruled it explicitly out of scope
+// (per-section domain allowlisting is a much larger, more fragile
+// undertaking, and `WebFetch`/`WebSearch` were never validated under
+// `sandbox` at all). Reopening it needs its own phase. Section Builder's
+// "Run code" hint ("Bash — files confined, network open") states both
+// halves, but only at the length a UI hint allows — this comment is where
+// the actual scope of each half is written down.
 function isWithinRoot(target: string, root: string): boolean {
   return target === root || target.startsWith(root + sep)
 }
@@ -446,6 +476,17 @@ export function realDeps(): AgentDeps {
           tools,
           allowedTools: [],
           disallowedTools,
+          // Deliberately handed the LEXICAL paths, not `realpathOrNearest`-
+          // resolved ones the way `canUseTool` resolves them below: the SDK's
+          // own sandbox mechanism canonicalizes every path it's given before
+          // building the OS-level profile, so resolving here would be
+          // redundant. Confirmed empirically in Phase 8/9 live testing — a
+          // lexical `/var/folders/...` root correctly gated writes issued
+          // through its resolved `/private/var/...` form — and again by
+          // reading the SDK's own path normalization, which realpaths each
+          // entry (and a glob pattern's non-glob prefix) itself. Not an
+          // oversight; don't "fix" it by adding realpathSync calls.
+          sandbox: computeSandboxSettings(cwd || tmpdir(), skillsRoot, pdfOutputDir),
           systemPrompt: {
             type: 'preset',
             preset: 'claude_code',

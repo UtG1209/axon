@@ -8,6 +8,9 @@ Updated 2026-08-02 at the end of the session that designed and built Phase 5.
 Updated 2026-08-05 at the end of the session that designed and built Phase 6.
 Updated 2026-08-06 at the end of the session that designed and built Phase 7
 and fixed a real security incident found via live use.
+Updated 2026-08-08 at the end of the session that wired the SDK's real
+`sandbox` option into `agent.ts` for real, OS-level Bash filesystem
+confinement (Phase 9).
 Read `CLAUDE.md` (onboarding + hard rules) and this file before doing anything.
 
 ## Who the user is
@@ -380,42 +383,93 @@ Constraints, this phase only evaluated the option in a standalone harness
 (`scripts/sandbox-eval/`, kept in the repo — see the GOTCHAS.md entry for
 why); Hard Rule 6's substance (Bash is unconfined) is still accurate today.
 
-## What's next: Phase 9
+## What's next: Phase 9 — DONE (Bash filesystem confinement wired in; `notebooklm` still needs a manual check)
+
+Phase 9 answered candidate 1 from the list below, as it stood at the end of
+Phase 8: the SDK's real OS-level `sandbox` option is now wired into
+`src/main/agent.ts`'s real `query()` call via `sandbox:
+computeSandboxSettings(cwd, skillsRoot, pdfOutputDir)` (new
+`src/main/sandboxPolicy.ts`). Every section's `Bash` tool now gets real
+OS-level filesystem confinement matching what `isToolCallAllowed` already
+gave `Read`/`Write`/`Edit`/`Glob`/`Grep`: `cwd`/`pdfOutputDir` read+write,
+`skillsRoot` read-only, everything else under the real home directory
+denied. Live-verified against production-shaped paths actually nested
+inside `homedir()` (not just synthetic temp dirs), including the
+`~`-expansion, absolute-path, and `cd`+relative-path representations that
+took Phase 7's `isToolCallAllowed` four review rounds to close for the
+other five tools — none of them apply here, since OS/syscall-level
+enforcement resolves to the real inode before any path representation
+matters. Full findings: `docs/GOTCHAS.md`'s Phase 9 section. Design +
+plan: `docs/superpowers/specs/2026-08-08-axon-phase9-sandbox-wiring-design.md`,
+`docs/superpowers/plans/2026-08-08-axon-phase9-sandbox-wiring.md`.
+
+**The final whole-branch review found one real hole, since fixed:**
+`allowWrite: [cwd, pdfOutputDir]` gave sandboxed `Bash` write access to
+`cwd/.claude/settings.json`, `cwd/CLAUDE.md`, `cwd/CLAUDE.local.md` and
+`cwd/.mcp.json` — the exact self-escalation `isProtectedConfigPath` denies
+the other five tools, and it matters because `settingSources: ['project']`
+means the SDK loads that content before `canUseTool` runs on any later
+turn. Closed with a `sandbox.filesystem.denyWrite` glob set covering all
+four names at any depth under `cwd`; live-verified through the real SDK
+(config writes denied including a lowercase `claude.md` variant and a
+nested `sub/.claude/`, ordinary in-`cwd` writes and config *reads*
+unaffected). No single task's diff contained this — same shape as Phase 5's
+unguarded `ensureVault` and Phase 6's graph-mutation bug.
+
+**One disclosed gap remains** (see `docs/GOTCHAS.md`'s Phase 9 section):
+per-user `/var/folders/<xx>/<yy>/{C,T}` cache/temp directories — this
+user's own app state and browser/tooling caches — stay Bash-readable
+despite `denyRead: [homedir()]` (writes there are denied). The
+model-planted-symlink bypass class this section previously listed as
+untested has since been tested and holds (a `$HOME` symlink, a home-file
+symlink, and a `.claude` symlink escape were all denied), though via a
+faithful local reconstruction of the SDK's sandbox profile rather than
+end-to-end through the SDK.
+
+**Deliberately out of scope, unchanged by this phase:** `Bash`'s network
+access remains completely unconfined (only filesystem was addressed, per
+the design spec); `WebFetch`/`WebSearch` confinement for `web: true`
+sections is still untested under `sandbox`; the `Skill` tool gap and its
+`allowedTools`-injection trap (both found in Phase 8) remain dormant and
+deferred — see "What's next: Phase 10" below, now the most
+security-relevant remaining item since it's the only known *live* gap left.
+
+**A required manual step, not yet done by anyone:** an interactive check
+that the `notebooklm` skill — attached to Paper Summarizer, Deep Research,
+and Learn, all now sandboxed — still works through its Google-login flow
+under the new confinement. This needs the user to actually exercise one of
+those sections with `notebooklm` in the real running app. The code and
+every automated check are done; this phase's confinement should not be
+treated as fully trusted for those three sections until that manual check
+happens.
+
+## What's next: Phase 10
 
 Three candidates, no design work started on any of them:
-1. **Actually wire `sandbox` into `agent.ts`/`toolPolicy.ts` for real
-   sections** — newly unblocked by Phase 8's go verdict. This is real
-   production work, not a repeat of the evaluation: needs a design for how
-   `sandbox` config (allowWrite/denyRead/network allowlist/
-   allowUnsandboxedCommands) maps onto the existing per-section
-   `readFiles`/`writeFiles`/`runCode`/`web` policy model in
-   `computeToolAccess`, plus an interactive manual check of the
-   `notebooklm` skill specifically (Phase 8 couldn't complete that check
-   headlessly) before enabling it for any section that uses that skill.
-   **Also settle three things Phase 8's post-review fix wave and final
-   re-review surfaced (all in `docs/GOTCHAS.md`'s Phase 8 section):**
-   (a) `toolPolicy.ts`'s `ALL_TOOLS` has no `Skill` entry, so no section can
-   invoke its attached skills through the SDK's `Skill` tool — only read
-   them as files; decide whether that's intended or a latent bug before
-   building on it. (b) **If (a) gets fixed by adding `Skill` to
-   `ALL_TOOLS`, that alone reopens the Hard Rule 3 auto-approve bypass**:
-   the SDK's `skills: [...]` option silently injects `Skill(<name>)` into
-   `--allowedTools` under the hood, so `Skill` calls arrive at `canUseTool`
-   pre-approved by the SDK itself, not gated by Axon's own
-   `allowedTools: []` — proven live during Phase 8's final review. `Skill`
-   needs its own explicit `canUseTool` handling before it's ever added to
-   `ALL_TOOLS`, not the same "just add it to the array" treatment as the
-   other seven tools. (c) `WebFetch`/`WebSearch` were never tested under
-   `sandbox`, so whether a `web: true` section's in-process fetches are
-   confined by `sandbox.network.allowedDomains` at all is unknown — verify
-   before enabling `sandbox` on any `web: true` section.
+1. **The `Skill` tool gap and its `allowedTools`-injection trap** (both
+   found in Phase 8, untouched by Phase 9) — now the most
+   security-relevant remaining item. `toolPolicy.ts`'s `ALL_TOOLS` has no
+   `Skill` entry, so no section can invoke its attached skills through the
+   SDK's `Skill` tool today — only read them as files; decide whether
+   that's intended or a latent bug before building on it. **If it gets
+   "fixed" by simply adding `Skill` to `ALL_TOOLS`, that alone reopens the
+   Hard Rule 3 auto-approve bypass**: the SDK's `skills: [...]` option
+   silently injects `Skill(<name>)` into `--allowedTools` under the hood,
+   so `Skill` calls would arrive at `canUseTool` pre-approved by the SDK
+   itself, not gated by Axon's own `allowedTools: []` — proven live during
+   Phase 8's final review. `Skill` needs its own explicit `canUseTool`
+   handling before it's ever added to `ALL_TOOLS`, not the same "just add
+   it to the array" treatment as the other seven tools. Also still open:
+   `WebFetch`/`WebSearch` were never tested under `sandbox`, so whether a
+   `web: true` section's in-process fetches are confined by
+   `sandbox.network.allowedDomains` at all is unknown.
 2. Per `CLAUDE.md`'s "Later phases" list and spec §11: the 3 custom skills
    (notebooklm wrapping `teng-lin/notebooklm-py`, yt-video-search via
    yt-dlp, yt-research-pipeline) deferred out of Phase 7's scope-down.
 3. The Internship Tracker panel (spec §11 flags this as possibly
    deserving its own dedicated panel, not just a section).
 
-Process: same as Phases 1-7 — brainstorm/design → writing-plans →
+Process: same as Phases 1-9 — brainstorm/design → writing-plans →
 subagent-driven execution (Opus 5 = integration/design-heavy tasks, Sonnet 5
 = well-specified tasks, task review + final whole-branch review, no commits
 until explicit approval at the end). **The user has said "subagent driven
@@ -560,8 +614,9 @@ at all before dispatching Task 1 — do not conflate the two again.**
 - Internship Tracker panel (spec §11 flags this as possibly deserving its
   own dedicated panel, not just a section — the section version shipped in
   Phase 7, this is about whether it needs more than that).
-- Evaluate and enable the SDK's real OS-level `sandbox` option so `Bash` is
-  actually path-confined (currently documented as unconfined by design —
-  see `CLAUDE.md` Hard Rule 6). Needs verifying `pdf`/`notebooklm` skills,
-  which need real process execution and network access, still work under
-  it before flipping it on.
+- ~~Evaluate and enable the SDK's real OS-level `sandbox` option so `Bash`
+  is actually path-confined~~ **DONE in Phase 9** — see "What's next:
+  Phase 9 — DONE" above and `docs/GOTCHAS.md`'s Phase 9 section. The one
+  piece not yet done: an interactive manual check that `notebooklm` still
+  works under the new confinement (its Google-login flow needs a real,
+  visible browser and a human).

@@ -192,6 +192,13 @@ export function realVaultSyncDeps(): VaultSyncDeps {
           'transcript, as a JSON array of strings and nothing else (no prose, no code fence). ' +
           `If nothing substantive is mentioned, return [].\n\nTranscript:\n${transcriptText}`
         let result = ''
+        // The one production `query()` call that does NOT pass `sandbox`
+        // (agent.ts's does). Inert today: `tools: []` + `settingSources: []`
+        // + `allowedTools: []` + a deny-all `canUseTool` mean no `Bash` can
+        // run here at all, so sandbox config would be dead weight. If this
+        // call's tool policy is ever loosened to allow `Bash`, it needs
+        // `sandbox: computeSandboxSettings(...)` too — otherwise it becomes
+        // the single unconfined production SDK call path.
         const stream = query({
           prompt,
           options: {

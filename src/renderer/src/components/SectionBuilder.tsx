@@ -19,7 +19,7 @@ interface Props {
 const POLICY_FIELDS: Array<{ key: keyof ToolPolicy; label: string; hint: string }> = [
   { key: 'readFiles', label: 'Read files', hint: 'Read, Glob, Grep' },
   { key: 'writeFiles', label: 'Write files', hint: 'Write, Edit (includes read)' },
-  { key: 'runCode', label: 'Run code', hint: 'Bash — same reach as Claude Code locally' },
+  { key: 'runCode', label: 'Run code', hint: 'Bash — files confined, network open' },
   { key: 'web', label: 'Web', hint: 'WebFetch, WebSearch' }
 ]
 

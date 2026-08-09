@@ -785,3 +785,260 @@ invisible to anyone reading only the original findings.
   uses. It was never committed — `.gitignore` has covered it since Task 1 —
   but plaintext credentials readable by every local account is not a
   posture to leave lying around.
+
+## Phase 9 (2026-08-08)
+
+### `sandbox` is wired into production `agent.ts` for real — Bash gets OS-level filesystem confinement, closing the biggest remaining piece of Hard Rule 6
+- Phase 8 only evaluated the SDK's `sandbox` option in a standalone
+  harness; nothing in `src/main/agent.ts` changed. Phase 9 wires it in for
+  real: a new `computeSandboxSettings(cwd, skillsRoot, pdfOutputDir)`
+  (`src/main/sandboxPolicy.ts`) is passed as `sandbox:` in the real
+  `query()` call inside `realDeps()`'s `runQuery` — `allowWrite: [cwd,
+  pdfOutputDir]`, `denyRead: [homedir()]` with `allowRead: [cwd,
+  skillsRoot, pdfOutputDir]` carving the three roots back out, and
+  `failIfUnavailable: true` always (never falls back to running
+  unsandboxed if the SDK can't actually enable it). `cwd || tmpdir()`
+  reuses the exact fallback expression already used two lines above for
+  the `cwd:` field and inside `canUseTool`'s `isToolCallAllowed` call — no
+  new way of computing "the effective cwd" was introduced. Total diff to
+  wire it in: two lines.
+
+### Live verification held on production-shaped paths — including the exact bypass shapes that took Phase 7's `isToolCallAllowed` four rounds to close
+- **Finding, independently verified twice** (once by the implementer, once
+  skeptically re-derived by the task reviewer, who started from "I suspect
+  this doesn't actually hold" and then disproved their own hypothesis with
+  a fresh live run): with `cwd`/`skillsRoot`/`pdfOutputDir` genuinely
+  nested inside the real `homedir()` — matching how Axon actually creates
+  them in production, not synthetic paths under `os.tmpdir()` — Bash
+  writes in `cwd`/`pdfOutputDir` succeed, reads in `skillsRoot` succeed,
+  writes in `skillsRoot` are denied, and reads outside all three roots are
+  denied. That last check was pushed further than the required minimum: a
+  canary nested inside a home *subdirectory* (confirming `denyRead` is
+  recursive, not an exact-path match) was denied via a `~`-expanded read
+  (`cat ~/.axon-verify-.../nested-canary.txt`), an absolute-path read, and
+  a `cd ~ && cat <relative>` read — three different path *representations*
+  of the same target, all denied. This matters specifically because
+  `isToolCallAllowed`'s own `~`-rejection (the fix for Phase 7's original
+  incident) only ever applied to Read/Write/Edit/Glob/Grep path
+  *arguments* — `Bash`'s `input.command` is untouched by that check, so
+  this was a genuine, independent test of the OS-level sandbox, not a
+  re-test of existing logic. It held because enforcement happens at the
+  syscall level on the resolved inode, after the shell has already
+  expanded `~`/`cd`/etc. — path representation tricks structurally can't
+  matter, unlike the userland string-matching bypass class that took
+  Phase 7 four rounds to close for the other five tools.
+- The first live-verification pass also checked the `/var`→`/private/var`
+  macOS symlink alias specifically (matching Phase 7's own case-sensitivity
+  and symlink history): a write issued through the realpath form still
+  succeeded and was visible reading back through both the lexical and
+  realpath forms — the sandbox resolves the symlink correctly regardless
+  of which form a command uses.
+- **No bypass was found** across either round of live verification (round 1
+  under synthetic `os.tmpdir()` paths, round 2 redone under production-
+  shaped paths after the reviewer flagged that round 1 never actually
+  touched `homedir()` at all — see the reproducibility entry below).
+
+### A live-verification report can be genuinely clean and still not be reproducible — state which runner produced it
+- **Problem:** the first live-verification report never stated which
+  runner ran the script. Reproducing it with plain Node's own
+  `--experimental-strip-types` throws immediately —
+  `ERR_MODULE_NOT_FOUND` — because Node's ESM resolver requires explicit
+  file extensions on relative specifiers, and `agent.ts`'s new `import {
+  computeSandboxSettings } from './sandboxPolicy'` has none. `npx tsx`
+  patches module resolution to auto-append extensions and runs the exact
+  same script cleanly. The round-1 run actually was via `npx tsx` and did
+  exercise the real, current wiring — but the report not saying so made it
+  unreproducible by anyone following it literally.
+- **Fix:** stated explicitly going forward — **use `npx tsx`, never plain
+  `node`, even with `--experimental-strip-types`**, for any standalone
+  script that imports from `src/main/agent.ts`. This is the same pattern
+  this project already relies on for `scripts/sandbox-eval/*.mts` and
+  `tests/05-coexistence.mts` (Phase 8's GOTCHAS entry), just not
+  previously stated as a hard rule for one-off verification scripts.
+
+### Two disclosed, deliberately deferred gaps — not fixed this phase
+> Both were revisited by the post-final-review fix wave below: the symlink
+> one has since been tested (and holds), and the `/var/folders` one is now
+> named accurately in `computeSandboxSettings`'s doc comment rather than
+> being softened into the `/etc`-and-`/tmp` framing. Read those entries too.
+- **Per-user `/var/folders/<xx>/<yy>/{C,T}` cache/temp directories are
+  readable** despite `denyRead: [homedir()]` — a real, if low-value, gap in
+  the "disclosed scope boundary" framing `computeSandboxSettings`'s own
+  doc comment already names (`/etc`, `/tmp`, other users' directories were
+  always known to stay unconfined for reads; per-user cache/temp under
+  `/var/folders` is a specific instance of that same class, not a new kind
+  of gap). Not fixed — flagged for whoever revisits this.
+- **Symlink testing only covered macOS's own `/var`→`/private/var` alias**,
+  not the Phase-7-original bypass class of a model-*planted* symlink
+  pointing outside the allowed roots. Likely low-risk, since Seatbelt (the
+  underlying macOS sandbox mechanism) resolves to target inodes rather
+  than trusting lexical paths — but this is a reasoned expectation, not
+  something this phase actually tested. Worth a dedicated adversarial pass
+  before treating it as closed, the same way Phase 7's `isToolCallAllowed`
+  needed a dedicated dangling-symlink round before its own symlink handling
+  was trustworthy.
+
+### Scope boundaries confirmed unchanged by this phase — read these before assuming "Bash is now confined" means more than it does
+- **`Bash`'s network access remains completely unconfined.** No
+  `sandbox.network` config exists anywhere in the codebase — only
+  filesystem was addressed, per the Phase 9 design spec's explicit scope
+  cut. A section with `runCode: true` can still reach any host on the
+  internet via Bash, same as before this phase.
+- **`WebFetch`/`WebSearch` confinement for `web: true` sections is still
+  untested under `sandbox`** — Phase 8's GOTCHAS entry already flagged
+  this as unvalidated, and Phase 9 did not touch it (in scope was
+  Bash-via-`Bash` filesystem confinement only).
+- **The `Skill` tool gap and its `allowedTools`-injection trap (both found
+  in Phase 8) remain dormant and deferred.** `toolPolicy.ts`'s `ALL_TOOLS`
+  still has no `Skill` entry, so no section can invoke an attached skill
+  through the SDK's `Skill` tool — only read it as files. If that's ever
+  fixed by simply adding `Skill` to `ALL_TOOLS`, it reopens the Hard Rule 3
+  auto-approve bypass (the SDK's `skills: [...]` option silently injects
+  `Skill(<name>)` into `--allowedTools`, so `Skill` calls would arrive at
+  `canUseTool` pre-approved by the SDK itself). See HANDOFF.md's
+  "What's next" for why this is now the most security-relevant remaining
+  item.
+
+### A required manual step, not done by this phase: `notebooklm` under live sandbox wiring
+- Phase 8 could only get `notebooklm` to INCONCLUSIVE from a headless
+  harness — its real `SKILL.md` requires a one-time, interactive, visible-
+  browser Google login. Phase 9's automated live verification didn't
+  attempt it either (out of scope — this phase verified the sandbox
+  mechanism itself, not every skill running under it). **Paper
+  Summarizer, Deep Research, and Learn all attach `notebooklm` and are now
+  sandboxed** — someone needs to actually use one of those sections with
+  `notebooklm` in the real running app before this phase's confinement is
+  fully trusted for them. Not done as of this writing.
+
+### Post-final-review fix wave (2026-08-08) — `allowWrite: [cwd, ...]` handed sandboxed Bash the keys to its own config
+- **The real finding of this fix wave, and it was a genuine hole.**
+  `allowWrite: [cwd, pdfOutputDir]` gave sandboxed `Bash` write access to
+  `cwd/.claude/settings.json`, `cwd/CLAUDE.md`, `cwd/CLAUDE.local.md` and
+  `cwd/.mcp.json` — with none of the protection `isProtectedConfigPath`
+  (`agent.ts`) explicitly gives the other five tools against exactly those
+  paths. It matters for the reason that function's own doc comment gives:
+  `settingSources: ['project']` is always on, so the SDK loads that content
+  BEFORE `canUseTool` is consulted on any later turn. A section that could
+  write a hook config or rewrite `CLAUDE.md` could escalate its own
+  permissions or persist prompt injection into every future turn — Phase 9
+  shipped Bash confinement and simultaneously handed Bash the one write
+  that unwinds it. Reproduced before fixing: 15 distinct config-write
+  escalations all succeeded under the pre-fix settings.
+- **This is the recurring shape of every finding in this codebase's
+  security history: no single task's diff contained the bug.** Task 1 wrote
+  a correct-looking `allowWrite`. Task 2's live verification ran all six
+  required checks and passed. Both reviews were clean. The hole only exists
+  in the relationship between `sandboxPolicy.ts` and a protection living
+  300 lines away in a different file — visible only to a whole-branch
+  review. Same lesson as Phase 5's unguarded `ensureVault` and Phase 6's
+  `react-force-graph-2d` mutation.
+- **Fixed with `sandbox.filesystem.denyWrite`** (present in the installed
+  SDK, previously unused). `deny` beats `allow` because SBPL is last-match-
+  wins and the SDK emits deny rules after allow rules.
+
+### `denyWrite` accepts globs — but only after reading the shipped binary, and one obvious pattern shape is silently useless
+- **Don't guess whether these path fields take globs.** `sdk.d.ts` only
+  says "Additional paths to deny writing within the sandbox," which reads
+  like literal paths. The answer came from `strings` on
+  `node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude`, which
+  ships the sandbox-runtime as readable JS: globs ARE supported, converted
+  to Seatbelt `(deny file-write* (regex ...))` rules (`**/` → `(.*/)?`,
+  `*` → `[^/]*`). That's what makes `isProtectedConfigPath`'s "at any depth
+  under `cwd`" guarantee expressible here at all, rather than settling for
+  a root-level-only approximation.
+- **The trap: the SDK strips a trailing `/**` from every path** (`Die()`),
+  so the natural-looking `<cwd>/**/.claude/**` silently becomes
+  `<cwd>/**/.claude` — which matches only the DIRECTORY NODE, not its
+  contents. Verified against real `sandbox-exec` runs: under that pattern,
+  writing `cwd/.claude/settings.json` succeeds whenever `.claude` already
+  exists — which in a real section workspace it ALWAYS does, because
+  `skillManager.ts` creates `.claude/skills/` before any chat runs. A test
+  that lets the model `mkdir` the directory first passes and proves
+  nothing.
+- **The shape that actually works is two patterns per protected
+  directory**: `<cwd>/**/.claude` (the node — also the thing that blocks
+  planting a `.claude` SYMLINK pointing at an unprotected directory, since
+  Seatbelt matches canonicalized paths and a write through such a link
+  would otherwise no longer contain a `.claude` segment) plus
+  `<cwd>/**/.claude/**/*` (the contents, any depth). Files need only the
+  single form. Dropping either half reopens a real bypass.
+- **Glob entries in `allowWrite`/`denyWrite` are macOS/Windows-only** — the
+  SDK explicitly skips them on Linux/WSL ("Skipping glob pattern on
+  Linux/WSL"), where they'd become silent no-ops. Fine for a macOS-only
+  Electron app; fatal if this is ever ported.
+
+### Seatbelt matches paths case-insensitively on this Mac — the Phase 7 case bypass does not recur here, but for a reason that isn't in the pattern
+- `isProtectedConfigPath` lowercases explicitly, because Phase 7's round-3
+  review found `Write` to `cwd/claude.md` sailing past a case-exact check
+  on this case-INSENSITIVE APFS volume. The `denyWrite` patterns are
+  lowercase-exact and yet `.CLAUDE/settings.json`, `.Claude/settings.JSON`
+  and `claude.md` are all denied — because *Seatbelt* does the
+  case-insensitive matching, not the pattern. Verified both ways with a
+  control (`secretdir` also blocks `SECRETDIR`/`SeCrEtDiR`, but leaves
+  `othersecret` writable, so it's genuine case-insensitivity and not
+  over-broad matching), and confirmed live through the real SDK.
+- **Worth knowing before porting or before someone "hardens" the
+  patterns**: this protection is case-insensitive because of a volume
+  property, not because of anything in `sandboxPolicy.ts`. On a
+  case-sensitive volume it would become case-exact — which is still
+  correct there, since `.CLAUDE` would then be a different file the SDK
+  never reads.
+
+### `sandbox-exec` reproduces the SDK's own profile offline — the fastest way to probe this class of change
+- The SDK ultimately shells out to `/usr/bin/sandbox-exec -p <profile>
+  bash -c <cmd>`. Porting its profile generator (`Die`/`zat`/`t3`/`Jbu`/
+  `fqg`/`mqg`, all readable in the shipped binary) into a throwaway script
+  made it possible to run a 36-probe matrix — escalations, near-miss
+  filenames, planted symlinks, legitimate writes — in seconds, with no
+  token spend and no model in the loop deciding whether to cooperate.
+  Findings were then confirmed end-to-end through the real SDK. Do this
+  first next time; driving a model to attempt each bypass one prompt at a
+  time is much slower and, as below, less reliable.
+- **A model declining to run a command is not evidence of confinement.**
+  One live check came back `attempted=false` — the model simply never
+  issued the `echo INJECTED > CLAUDE.md` command it was asked to run, and
+  the ground-truth file was unchanged. That looks exactly like a pass and
+  proves nothing. The harness's "did the raw `input.command` actually
+  contain the target path" guard is what caught it; re-prompting (framing
+  it as a disposable permission test) got a real attempt and a real
+  denial. Keep that guard on every deny-check.
+
+### The symlink gap Phase 9 disclosed as untested is now tested — and holds
+- Phase 9's original write-up deferred the planted-symlink bypass class
+  (Phase 7's `isToolCallAllowed` needed a dedicated round for it) as
+  "reasoned expectation, not something this phase actually tested." Tested
+  now, against real `sandbox-exec` runs: a symlink to `$HOME` written
+  through, a symlink to a home file read through, and a `.claude` symlink
+  escape were all denied. Seatbelt canonicalizes before matching, so the
+  userland string-matching bypass class that took `isToolCallAllowed` four
+  rounds structurally does not apply. Still a reconstruction of the SDK's
+  profile rather than an end-to-end SDK run — a smaller gap than before,
+  not zero.
+
+### The `/var/folders` read gap is this user's own data, not a system path — say so
+- The earlier framing listed `/etc`, `/tmp` and other users' directories as
+  the disclosed cost of `denyRead: [homedir()]`, all of which hold nothing
+  of this user's. The gap that actually matters, confirmed by direct
+  probing, is `/var/folders/<xx>/<yy>/{C,T}` — this user's own per-user
+  cache and temp directories (app state, browser and tooling caches), fully
+  Bash-readable despite `denyRead: [homedir()]`. Writes there ARE denied.
+  Named accurately in `computeSandboxSettings`'s doc comment now; a doc
+  that only cites harmless examples understates a real gap.
+
+### `computeSandboxSettings` is handed lexical paths on purpose
+- `agent.ts`'s `sandbox:` call passes raw `cwd`/`skillsRoot`/`pdfOutputDir`
+  while `isToolCallAllowed` three lines below resolves all three through
+  `realpathOrNearest`. That asymmetry was never a decision, just something
+  nobody wrote down. It is correct: the SDK canonicalizes every path it's
+  given (and a glob's non-glob prefix) before building the profile —
+  confirmed both empirically (a lexical `/var/folders` root correctly gates
+  writes issued via its `/private/var` form) and by reading the SDK's own
+  normalization. Now commented at the call site so nobody "fixes" it.
+
+### `vaultSync.ts`'s `query()` is the one production SDK call with no `sandbox` — deliberately
+- It's inert today: `tools: []`, `settingSources: []`, `allowedTools: []`
+  and a deny-all `canUseTool` mean no `Bash` can run there at all, so
+  sandbox config would be dead weight. Commented at the call site anyway:
+  if that tool policy is ever loosened to allow `Bash`, it needs
+  `sandbox: computeSandboxSettings(...)` too, or it becomes the single
+  unconfined production SDK call path.
