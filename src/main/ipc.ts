@@ -288,6 +288,12 @@ export function registerIpc(deps: {
       .listSkillsForSection(section.id)
       .filter((s) => s.status === 'installed')
       .map((s) => s.slug)
+    // 'Skill' isn't part of toolPolicy.ts's 4-flag ALL_TOOLS — it's keyed
+    // off skill attachment itself, not readFiles/writeFiles/runCode/web.
+    // See docs/superpowers/specs/2026-08-09-axon-phase10-skill-tool-design.md
+    // §3 for why canUseTool doesn't need to (and structurally can't) gate
+    // this: the SDK's own `skills` array below is the real boundary.
+    if (skills.length > 0) tools.push('Skill')
     const cwd = sectionWorkspaceDir(sectionsRoot, section.slug)
 
     return await new Promise<{ ok: boolean; error?: string }>((resolve) => {

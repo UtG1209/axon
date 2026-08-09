@@ -90,7 +90,9 @@ export function createAgent(deps: AgentDeps): Agent {
 
 // Per-section tool policy, defence in depth (four independent layers), computed
 // by toolPolicy.computeToolAccess from the section's readFiles/writeFiles/runCode/
-// web flags and passed in via `tools`/`disallowedTools`:
+// web flags and passed in via `tools`/`disallowedTools` — PLUS, as of Phase 10,
+// `tools` also carries `'Skill'` when the section has ≥1 attached skill, appended
+// by `ipc.ts`'s `chat:send` handler, NOT by `computeToolAccess` (see point 5 below):
 //   1. `tools`             — explicit allow-list. `[]` disables every built-in
 //                             tool (confirmed against the SDK's sdk.d.ts: `tools?:
 //                             string[] | { type: 'preset', ... }`, "[] (empty
@@ -108,10 +110,24 @@ export function createAgent(deps: AgentDeps): Agent {
 //                             symlink OUT of `cwd` by design) — see
 //                             `isToolCallAllowed` below.
 // `allowedTools: []` stays deliberately empty: bare entries there auto-approve a
-// tool *before* `canUseTool` is consulted, which would bypass the backstop.
-// `skills` is a fifth, independent scoping layer: even if a section's workspace
-// ever contained an unexpected skill directory, only the slugs in `skills` are
-// enabled for this session.
+// tool *before* `canUseTool` is consulted, which would bypass the backstop. ONE
+// DOCUMENTED, DELIBERATE EXCEPTION, found by Phase 10: the SDK itself injects
+// `Skill(<name>)` entries into the wire-level `--allowedTools` flag for every
+// name in `skills`, regardless of what Axon passes for `allowedTools` here —
+// `canUseTool` is never consulted for a `Skill` call as a result. This is not a
+// bypass of this app's `allowedTools: []` policy; it's the SDK's own internal
+// skill-invocation path, confirmed by deminifying `sdk.mjs` and by two live
+// production-wiring runs. Full reasoning:
+// `docs/superpowers/specs/2026-08-09-axon-phase10-skill-tool-design.md` §3.
+// `skills` is THE security boundary for `Skill` invocation specifically — since
+// `canUseTool` structurally can't gate those calls (see above), the SDK's own
+// `skills: [...]` array, assembled server-side in `ipc.ts` from the section's
+// installed-skill list and never influenced by model output, is what stands
+// between a section and invoking a skill it wasn't given. Per `sdk.d.ts`,
+// *omitting* `skills` entirely is documented as NOT equivalent to "skills off"
+// — so the `skills: skills.length ? skills : []` pattern at this file's
+// `query()` call site is load-bearing, not incidental stylistic caution; never
+// simplify it to a bare `skills` pass-through.
 //
 // This layer's history, so nobody "simplifies" it back into the broken version:
 // live testing caught a model reading the user's real home directory (a folder
@@ -472,6 +488,11 @@ export function realDeps(): AgentDeps {
           // that somehow existed before Axon ever ran — belt-and-braces,
           // cheap to set, no legitimate use case this app has needs it off.
           strictMcpConfig: true,
+          // `skills` is THE security boundary for the `Skill` tool — `canUseTool`
+          // below is never consulted for a `Skill(<name>)` call (see the lockdown
+          // comment block ~30 lines above and design spec §3). Do NOT simplify
+          // `skills.length ? skills : []` to a bare `skills` — `sdk.d.ts`
+          // documents omitting this field entirely as NOT the same as "off".
           skills: skills.length ? skills : [],
           tools,
           allowedTools: [],

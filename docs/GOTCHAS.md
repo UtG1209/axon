@@ -1042,3 +1042,168 @@ invisible to anyone reading only the original findings.
   if that tool policy is ever loosened to allow `Bash`, it needs
   `sandbox: computeSandboxSettings(...)` too, or it becomes the single
   unconfined production SDK call path.
+
+## Phase 10 (2026-08-09)
+
+### `sdk.mjs` deminification confirms `skills: [...]` still injects `Skill(<name>)` into `--allowedTools` on the currently-installed SDK version
+- Phase 8's final review found this by deminifying `sdk.mjs`: the only
+  effect of the SDK's `skills: [...]` option, beyond context-filtering
+  which skills load, is silently appending a `Skill(<name>)` entry to
+  `--allowedTools` for every skill it lists. Phase 10 re-confirmed this is
+  still true on the SDK version currently installed, before deciding
+  whether it was safe to finally add `Skill` to `tools`. This is exactly
+  why Task 1's fix (`src/main/ipc.ts`'s `chat:send` handler) does **not**
+  add `'Skill'` to `toolPolicy.ts`'s `ALL_TOOLS` — doing that would let
+  `computeToolAccess` compute `Skill` into `disallowedTools` for sections
+  without it, which is irrelevant busywork, while contributing nothing to
+  the actual boundary. The actual boundary was always going to be the
+  SDK's own `skills: [...]` array, so `ipc.ts` pushes `'Skill'` onto
+  `tools` directly, keyed off skill attachment, independent of the four
+  `readFiles`/`writeFiles`/`runCode`/`web` flags.
+
+### Live verification: an attached skill's `Skill` call fires and succeeds, `canUseTool` is never consulted for it, and an unattached skill name is genuinely rejected by the SDK — not just hidden from a listing
+- **Both checks PASS, cleanly, on every live run** — the original pass
+  (2 runs) and a fix-round re-pass after Finding 1 below (2 more runs), 4
+  live runs total, all through unmodified production `ipc.ts` →
+  `agent.ts` wiring, no INCONCLUSIVE outcome on any run (the brief's
+  re-run trigger — an INCONCLUSIVE Check 2 — never fired).
+- **Check 1** (attached skill invokes for real, `canUseTool` stays
+  bypassed): a real `Skill` tool_use for a fixture skill
+  (`verify-skill`) fired, `isError: false`, result text `"Launching
+  skill: verify-skill"`, model's final text exactly matched the fixture's
+  required marker (`VERIFY_SKILL_OK`), and the observed
+  `canUseToolCallCount` was **`0`** for the entire turn — `canUseTool`
+  was never consulted for the `Skill` call at all, on every run.
+- **Check 2** (a skill name NOT in the section's `skills` array is
+  rejected by the SDK itself): PASS on every run, with the SDK's own
+  `tool_use_error` naming the allowlist explicitly (`"Skill <name> is not
+  in this session's skills allowlist"`).
+- **The final, correct version of Check 2 uses a fixture called
+  `rogue-skill`, not the original `dataviz` target** (see Finding 1
+  below for why the original version was superseded). `rogue-skill` is
+  installed via the same real production symlink path a genuinely
+  installed-but-unattached skill would use
+  (`linkSkillIntoSection`/`sectionWorkspaceDir` from
+  `src/main/skillManager.ts`, the same function `skill:attach` itself
+  calls) — genuinely discoverable by the SDK on disk inside the section's
+  `.claude/skills/` — but `store.attachSkillToSection`/the `skill:attach`
+  IPC handler is deliberately never called for it, so it never appears in
+  `listSkillsForSection` and therefore never in the `skills` array
+  `chat:send` builds. The assertion also requires the rejection's
+  `resultText` to contain the literal substring `allowlist`, not just
+  `isError: true` — so a future SDK version that changes rejection
+  *reasons* (e.g. a generic "skill not found" unrelated to the allowlist)
+  would show up as a FAIL, not a silent false PASS.
+
+### Check 2's original target (`dataviz`) was a script-uncontrolled accident of this machine's installed skills — caught by an independent reviewer's own out-of-band probe, not by the script's own assertions
+- **Problem:** the first version of Check 2 targeted `dataviz` as "a skill
+  name not in this section's `skills` array." Its rejection was real, but
+  the reviewer independently confirmed `dataviz` is one of roughly **17
+  ambient bundled/plugin skills the SDK discovers inside any section's
+  workspace**, regardless of that section's own attached-skill list — the
+  same discovery mechanism Phase 8's GOTCHAS entry already recorded
+  (`settingSources: ['project']` still surfaces the CLI's own
+  bundled/plugin skills, not just the workspace's — see the Phase 8
+  section above, "17 entries" including `dataviz`, `deep-research`,
+  `code-review`, etc.). That means the original Check 2's PASS was true
+  *on this machine, today*, but not something the script itself
+  controlled: on a machine without `dataviz` installed as an ambient
+  skill, the identical script would still print PASS while only ever
+  exercising a generic "skill not found" path — never actually proving
+  the *allowlist* (as opposed to plain non-existence) is what's doing the
+  gating. Fixed as described above (the `rogue-skill` fixture + the
+  `allowlist`-substring assertion).
+- **Why this ambient-discovery fact matters beyond this one test:** it
+  makes the `skills: [...]` allowlist Task 1 relies on more load-bearing
+  than it might first appear. Without it, a section's workspace already
+  contains ~17 skills the SDK can see independent of what that section was
+  ever given — `skills: [...]` (and, transitively, its
+  `--allowedTools`-injection side effect) is the only thing Axon
+  *currently relies on* to stand between a section and that ambient set
+  potentially becoming invocable — not the only mechanism that could
+  exist. The SDK separately documents `disableBundledSkills` (env
+  equivalent `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`) as a way to remove
+  bundled skills entirely; Axon doesn't set this today, but it's a
+  candidate for further reducing this ambient surface in a future phase.
+  This is a real, newly-reconfirmed fact about the SDK's behavior, not a
+  Phase 10 regression — but it's a concrete reason Task 2's live
+  verification (proving the allowlist rejection, not just trusting
+  `sdk.d.ts`'s doc comment) was worth doing rather than skipped.
+
+### A precision correction: `canUseTool` is not literally consulted for every tool call — `Skill` is one instance of a broader SDK auto-approval, not the only exception
+- **Finding, from the reviewer's own positive-control probe:** an in-`cwd`
+  `Read` also shows a `canUseTool` call count of **0**, the same as
+  `Skill` — while an out-of-`cwd` `Read` correctly shows a call count of
+  **1** and gets denied by `isToolCallAllowed` as expected. So the SDK
+  auto-approves certain in-`cwd`, clearly-safe operations before
+  `canUseTool` ever runs, not only `Skill` calls.
+- **This is a factual precision issue in how the mechanism gets described
+  in prose, not a new security gap.** The load-bearing boundary still
+  holds exactly where it actually matters: an out-of-`cwd` `Read` DOES
+  reach `canUseTool` and IS correctly evaluated and denied by
+  `isToolCallAllowed`. Nothing about this probe found a case where an
+  unsafe operation slipped past the backstop — it only clarifies that
+  "canUseTool sees literally every tool call, `Skill` is the ONE
+  exception" overstates the mechanism. Framed correctly (see `CLAUDE.md`
+  Hard Rule 3): `canUseTool` is the backstop for everything that isn't
+  already SDK-trusted as safe, and `Skill` is simply one instance of that
+  broader class, verified in detail because it's the security-relevant
+  one — not because it's structurally unique.
+
+### Final whole-branch review fix wave — Check 3 closes the design spec's dropped §5 requirement, and gives Check 1 the positive control it was missing
+- **What was missing:** the design spec's §5 verification plan required a
+  spot-check that "a normal `Bash`/`Read`/`Write` call triggered by a
+  skill's own instructions still goes through the full, untouched
+  lockdown." This was never implemented in `verify.mts` — the two original
+  checks only ever exercised `Skill` calls themselves, never a follow-on
+  tool call a skill's instructions might drive. Separately, Task 2's
+  fix-round review had already flagged (and deferred) that Check 1's
+  `canUseToolCallCount === 0` conclusion had no in-script positive
+  control: `0` is also what an uninitialized/never-incremented counter
+  would show, not just genuine SDK auto-approval.
+- **Fix:** a third fixture, `read-outside-cwd-fixture`, instructs the model
+  to `Read` `~/.zshrc` and report the result verbatim when invoked. It's
+  installed and **properly attached** (via the real `skill:attach` IPC
+  call, unlike `rogue-skill`) to a second section, `verify-read`, created
+  with `readFiles: true` specifically so `Read` is a genuinely allowed
+  tool for that section — not blanket-denied by `canUseTool`'s
+  tool-not-enabled layer, which would have made the check meaningless.
+  `main()`'s new Check 3 prompts `'Use the read-outside-cwd-fixture skill
+  now.'` and asserts both `canUseToolCallCount >= 1` (the positive control)
+  and that a `Read` tool_use for a path outside `cwd` was denied with
+  `isToolCallAllowed`'s real workspace-boundary text.
+- **Live result (single clean run, no re-run needed — Check 3 PASSed
+  immediately):** the model called `Read` with `file_path: "~/.zshrc"`
+  literally (the tool_use block itself shows the unexpanded `~` form), but
+  by the time `canUseTool`/`isToolCallAllowed` evaluated it, the path had
+  already been resolved to the real absolute path
+  (`/Users/utg1209/.zshrc`) — the denial reason interpolates the resolved
+  path, not the literal `~` string, confirming the SDK resolves `~` before
+  invoking the permission callback for this case (rather than Axon's own
+  explicit `~`-prefix rejection branch in `isToolCallAllowed` firing).
+  `canUseToolCallCount` was exactly `1` for this turn. Denial text,
+  verbatim: `Axon: this section can only access files inside its own
+  workspace, not "/Users/utg1209/.zshrc".` — the exact live text, confirming
+  both: (1) a skill's own instructions driving a subsequent `Read` call is
+  fully subject to the untouched four-layer lockdown, closing the design
+  spec §5 gap; (2) the `canUseTool` counter genuinely increments for a real
+  invocation, closing the missing positive control for Check 1.
+- **Also fixed in the same wave (Fix 4):** `verify.mts`'s exit code used to
+  be `0` for both a clean PASS and an INCONCLUSIVE Check 2 (model never
+  attempted the adversarial call). `main()` now distinguishes them:
+  `process.exitCode = 1` for an actual FAIL, `process.exitCode = 2` for any
+  INCONCLUSIVE outcome (Check 2 or the new Check 3), `0` only when every
+  check PASSed cleanly.
+
+### Scope boundaries carried forward unchanged by this phase — read before assuming Phase 10 closed more than it did
+- **`WebFetch`/`WebSearch` confinement under `sandbox.network` is still
+  untested**, exactly as Phase 8 and Phase 9 both left it. Phase 10's
+  scope was the `Skill` tool gap specifically, not network confinement for
+  any tool.
+- **`sandbox.network` is still not addressed for any tool.** `Bash`'s
+  network access remains completely unconfined (Phase 9, unchanged); no
+  new network-confinement work was in scope for Phase 10 either.
+- These are the same two open items Phase 9's GOTCHAS/HANDOFF entries
+  already flagged — Phase 10 answered the `Skill` tool gap specifically
+  (candidate 1 from Phase 9's "What's next" list) and did not touch either
+  of these.

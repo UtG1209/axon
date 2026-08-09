@@ -11,6 +11,9 @@ and fixed a real security incident found via live use.
 Updated 2026-08-08 at the end of the session that wired the SDK's real
 `sandbox` option into `agent.ts` for real, OS-level Bash filesystem
 confinement (Phase 9).
+Updated 2026-08-09 at the end of the session that enabled the SDK's
+`Skill` tool for sections with attached skills, live-verified against the
+real SDK (Phase 10).
 Read `CLAUDE.md` (onboarding + hard rules) and this file before doing anything.
 
 ## Who the user is
@@ -430,9 +433,9 @@ end-to-end through the SDK.
 access remains completely unconfined (only filesystem was addressed, per
 the design spec); `WebFetch`/`WebSearch` confinement for `web: true`
 sections is still untested under `sandbox`; the `Skill` tool gap and its
-`allowedTools`-injection trap (both found in Phase 8) remain dormant and
-deferred — see "What's next: Phase 10" below, now the most
-security-relevant remaining item since it's the only known *live* gap left.
+`allowedTools`-injection trap (both found in Phase 8) ~~remain dormant and
+deferred~~ **DONE in Phase 10** — see "What's next: Phase 10 — DONE" above
+and `docs/GOTCHAS.md`'s Phase 10 section.
 
 **A required manual step, not yet done by anyone:** an interactive check
 that the `notebooklm` skill — attached to Paper Summarizer, Deep Research,
@@ -443,33 +446,68 @@ every automated check are done; this phase's confinement should not be
 treated as fully trusted for those three sections until that manual check
 happens.
 
-## What's next: Phase 10
+## What's next: Phase 10 — DONE
 
-Three candidates, no design work started on any of them:
-1. **The `Skill` tool gap and its `allowedTools`-injection trap** (both
-   found in Phase 8, untouched by Phase 9) — now the most
-   security-relevant remaining item. `toolPolicy.ts`'s `ALL_TOOLS` has no
-   `Skill` entry, so no section can invoke its attached skills through the
-   SDK's `Skill` tool today — only read them as files; decide whether
-   that's intended or a latent bug before building on it. **If it gets
-   "fixed" by simply adding `Skill` to `ALL_TOOLS`, that alone reopens the
-   Hard Rule 3 auto-approve bypass**: the SDK's `skills: [...]` option
-   silently injects `Skill(<name>)` into `--allowedTools` under the hood,
-   so `Skill` calls would arrive at `canUseTool` pre-approved by the SDK
-   itself, not gated by Axon's own `allowedTools: []` — proven live during
-   Phase 8's final review. `Skill` needs its own explicit `canUseTool`
-   handling before it's ever added to `ALL_TOOLS`, not the same "just add
-   it to the array" treatment as the other seven tools. Also still open:
-   `WebFetch`/`WebSearch` were never tested under `sandbox`, so whether a
-   `web: true` section's in-process fetches are confined by
-   `sandbox.network.allowedDomains` at all is unknown.
-2. Per `CLAUDE.md`'s "Later phases" list and spec §11: the 3 custom skills
+Phase 10 answered candidate 1 from the list below, as it stood at the end
+of Phase 9: the SDK's `Skill` tool is now enabled for sections with ≥1
+installed, attached skill. `src/main/ipc.ts`'s `chat:send` handler appends
+`'Skill'` to `tools` when `skills.length > 0` — deliberately kept out of
+`toolPolicy.ts`'s `computeToolAccess`, since `Skill` is keyed off skill
+attachment itself, not the 4 boolean `readFiles`/`writeFiles`/`runCode`/
+`web` flags `ALL_TOOLS` is a pure function of. Design + plan:
+`docs/superpowers/specs/2026-08-09-axon-phase10-skill-tool-design.md`,
+`docs/superpowers/plans/2026-08-09-axon-phase10-skill-tool.md`. Full
+findings: `docs/GOTCHAS.md`'s Phase 10 section.
+
+**Live-verified against the real SDK, not just unit tests**
+(`scripts/skill-tool-eval/verify.mts`, kept in the repo like Phase 8's
+harness): 4 live runs total (2 original + 2 after a fix-round
+strengthening), every run clean, no INCONCLUSIVE outcome ever hit.
+Confirmed: (1) an attached skill's `Skill` call fires and succeeds through
+unmodified production wiring; (2) Axon's own `canUseTool` is never
+consulted for that call (`canUseTool` call count `0`) — the SDK
+auto-approves `Skill(<name>)` via an injected `--allowedTools` entry
+before `canUseTool` runs, exactly the Phase 8 finding this phase set out
+to confirm still holds; (3) a `Skill` call for a skill genuinely installed
+and discoverable on disk (via the same production symlink path a real
+installed-but-unattached skill uses) but never attached to the section is
+rejected by the SDK's own allowlist check, not Axon's — the fixture is
+called `rogue-skill`, not the `dataviz` name an earlier version of the
+check used (see the GOTCHAS.md entry for why `dataviz` was an accident of
+this machine's ~17 ambient bundled/plugin skills, not evidence the script
+itself controlled).
+
+**One precision correction to how the mechanism is described going
+forward, not a new gap:** an independent reviewer's own probe found an
+in-`cwd` `Read` also shows a `canUseTool` call count of `0` — so `Skill`
+is one instance of a broader SDK auto-approval-for-safe-cases pattern, not
+the sole exception to "canUseTool sees every call." The boundary that
+actually matters is unaffected: an out-of-`cwd` call still reaches
+`canUseTool` and is correctly denied by `isToolCallAllowed`. `CLAUDE.md`
+Hard Rule 3 has been reworded accordingly.
+
+## What's next: Phase 11
+
+Two items carried forward unchanged from Phase 9/10, plus two longer-term
+candidates already on the queue:
+1. **`WebFetch`/`WebSearch` confinement under `sandbox.network` is still
+   untested.** Phase 8 flagged it, Phase 9 didn't touch it (filesystem
+   only), and Phase 10's scope was the `Skill` tool gap specifically —
+   whether a `web: true` section's in-process fetches are actually
+   confined by `sandbox.network.allowedDomains` at all remains unknown.
+2. **The manual `notebooklm` interactive-login check is still
+   outstanding**, as of this writing — nobody has yet exercised Paper
+   Summarizer / Deep Research / Learn with `notebooklm` in the real
+   running app to confirm its Google-login flow still works under Phase
+   9's sandbox confinement. Check before assuming this is done; it wasn't
+   as of Phase 10.
+3. Per `CLAUDE.md`'s "Later phases" list and spec §11: the 3 custom skills
    (notebooklm wrapping `teng-lin/notebooklm-py`, yt-video-search via
    yt-dlp, yt-research-pipeline) deferred out of Phase 7's scope-down.
-3. The Internship Tracker panel (spec §11 flags this as possibly
+4. The Internship Tracker panel (spec §11 flags this as possibly
    deserving its own dedicated panel, not just a section).
 
-Process: same as Phases 1-9 — brainstorm/design → writing-plans →
+Process: same as Phases 1-10 — brainstorm/design → writing-plans →
 subagent-driven execution (Opus 5 = integration/design-heavy tasks, Sonnet 5
 = well-specified tasks, task review + final whole-branch review, no commits
 until explicit approval at the end). **The user has said "subagent driven
@@ -480,7 +518,7 @@ two different decisions: skip asking which execution mode once the user
 says to proceed, but still confirm they want a freshly-written plan executed
 at all before dispatching Task 1 — do not conflate the two again.**
 
-**Process notes for whoever runs Phase 9, refined six times now (Phase 2 → 3 → 4 → 5 → 6 → 7):**
+**Process notes for whoever runs Phase 10, refined six times now (Phase 2 → 3 → 4 → 5 → 6 → 7):**
 - **A security-critical filesystem/permissions check needs review rounds
   until a round finds nothing new, not a fixed number of rounds.** Phase
   7's path-confinement fix (`isToolCallAllowed` in `agent.ts`) went through

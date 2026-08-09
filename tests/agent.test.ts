@@ -168,6 +168,15 @@ describe('isToolCallAllowed', () => {
     })
   })
 
+  it('allows Skill once present in allowedTools, with no path check — Skill takes no filesystem path argument', () => {
+    const result = check(
+      'Skill',
+      { skill: 'verify-skill', args: 'do the thing' },
+      new Set(['Skill'])
+    )
+    expect(result).toEqual({ allowed: true })
+  })
+
   it('allows Read/Write/Edit for a file_path inside cwd, including a not-yet-existing new file', () => {
     for (const tool of ['Read', 'Write', 'Edit']) {
       expect(check(tool, { file_path: join(cwd, 'sub', 'note.md') })).toEqual({ allowed: true })

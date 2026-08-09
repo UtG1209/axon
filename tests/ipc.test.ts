@@ -349,6 +349,48 @@ describe("ipc — chat:send resolves the section's tool policy, cwd, and skills"
     expect(seen.cwd).toBe(join(root, 'sections', 'coding'))
     expect(seen.extraStartupPrompt).toBe('Be terse.')
   })
+
+  it('a section with an attached, installed skill gets Skill added to tools', async () => {
+    const { invoke, store, root, getSeenRunQueryArgs } = harness([
+      { type: 'system', subtype: 'init', session_id: 's1' },
+      { type: 'result', is_error: false, result: 'ok' }
+    ])
+    const section = await createSection(invoke, { name: 'Writing' })
+    const skillLocalPath = join(root, 'skills', 'my-skill')
+    const skill = store.createSkill({
+      name: 'my-skill',
+      sourceUrl: 'https://github.com/a/my-skill',
+      localPath: skillLocalPath,
+      slugHint: 'my-skill'
+    })
+    store.markSkillInstalled(skill.id, skillLocalPath)
+    mkdirSync(skillLocalPath, { recursive: true })
+    writeFileSync(join(skillLocalPath, 'SKILL.md'), '# My Skill')
+    const attachRes = await invoke<{ ok: boolean }>('skill:attach', {
+      sectionId: section.id,
+      skillId: skill.id
+    })
+    expect(attachRes.ok).toBe(true)
+
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    await invoke('chat:send', { chatId: chat.id, text: 'hi' })
+    const seen = getSeenRunQueryArgs()!
+    expect(seen.tools).toContain('Skill')
+    expect(seen.skills).toEqual(['my-skill'])
+  })
+
+  it('a section with no attached skills never gets Skill added to tools', async () => {
+    const { invoke, getSeenRunQueryArgs } = harness([
+      { type: 'system', subtype: 'init', session_id: 's1' },
+      { type: 'result', is_error: false, result: 'ok' }
+    ])
+    const section = await createSection(invoke, { name: 'Writing' })
+    const chat = await invoke('chat:create', { model: 'claude-sonnet-5', sectionId: section.id })
+    await invoke('chat:send', { chatId: chat.id, text: 'hi' })
+    const seen = getSeenRunQueryArgs()!
+    expect(seen.tools).not.toContain('Skill')
+    expect(seen.skills).toEqual([])
+  })
 })
 
 describe('ipc — skill install + attach symlinks into the section workspace', () => {

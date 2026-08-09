@@ -94,7 +94,11 @@ Phase 6 design + plan: `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph
   it deliberately did not answer: whether `sandbox.network` applies to the
   in-process `WebFetch`/`WebSearch` tools, and the `Skill`-tool
   `allowedTools`-injection trap (dormant only because `Skill` is absent from
-  `toolPolicy.ts`'s `ALL_TOOLS` — see `docs/GOTCHAS.md`'s Phase 8 section).
+  `toolPolicy.ts`'s `ALL_TOOLS` — see `docs/GOTCHAS.md`'s Phase 8 section.
+  No longer dormant: Phase 10 deliberately added `'Skill'` to `tools` for
+  sections with attached skills — see the Phase 10 bullet below and Hard
+  Rule 3 for why that trap is now a documented, verified-safe exception
+  rather than a live gap).
 - **Phase 9 — DONE, pending user's manual verification**: Phase 8's verdict
   wired into production — `src/main/sandboxPolicy.ts`'s
   `computeSandboxSettings` is passed as `sandbox` on every `query()`, so
@@ -110,9 +114,27 @@ Phase 6 design + plan: `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph
   closed with a `denyWrite` glob set. Still needs the manual `notebooklm`
   interactive-login check in the real app before the confinement is fully
   trusted for Paper Summarizer / Deep Research / Learn.
-- Later phases: the `Skill`-tool gap + its `allowedTools`-injection trap
-  (the most security-relevant remaining item), custom skills (notebooklm,
-  yt-video-search,
+- **Phase 10 — DONE**: the SDK's `Skill` tool enabled for sections with
+  attached skills — `src/main/ipc.ts`'s `chat:send` handler appends
+  `'Skill'` to `tools` whenever a section has ≥1 installed, attached skill
+  (`if (skills.length > 0) tools.push('Skill')`), deliberately outside
+  `toolPolicy.ts`'s `computeToolAccess`, which stays a pure function of the
+  4 boolean policy flags. Live-verified against the real SDK (not just unit
+  tests), 3 checks in `scripts/skill-tool-eval/verify.mts`: (1) an attached
+  skill's `Skill` call fires and succeeds through unmodified production
+  wiring with `canUseTool` never consulted for it; (2) a skill genuinely
+  installed and discoverable on disk via the real symlink path but never
+  attached is rejected by the SDK's own `skills:[...]` allowlist, not just
+  hidden from a listing — proven against a purpose-built `rogue-skill`
+  fixture after an earlier version of this check was found (fix round 1)
+  to have targeted `dataviz`, an ambient bundled skill this script never
+  controlled, which only proved "unknown to the SDK," not "known but
+  rejected by the allowlist"; (3) a skill's own instructions driving a
+  subsequent `Read` call outside `cwd` still goes through the full,
+  untouched four-layer lockdown, closing the design spec's own dropped
+  verification requirement. See Hard Rule 3 for the full security
+  reasoning and `docs/GOTCHAS.md`'s Phase 10 section for details.
+- Later phases: custom skills (notebooklm, yt-video-search,
   yt-research-pipeline), Internship Tracker panel (see spec §11).
 
 ## Tech Stack
@@ -193,6 +215,43 @@ terminal — it's interactive).
    policy is computed by `src/main/toolPolicy.ts`'s `computeToolAccess` from
    a section's `readFiles`/`writeFiles`/`runCode`/`web` flags — never
    hand-roll a tool list elsewhere.
+
+   **`Skill` is a deliberate, documented exception to this four-layer
+   model, not an oversight.** As of Phase 10, sections with ≥1 installed,
+   attached skill get `'Skill'` appended to `tools` in `ipc.ts`'s
+   `chat:send` handler (not via `toolPolicy.ts`, which stays a pure
+   function of the 4 boolean flags only). The SDK auto-approves
+   `Skill(<name>)` calls via an injected `--allowedTools` entry before
+   `canUseTool` ever runs — confirmed live by Phase 10's Task 2, which
+   recorded a real `canUseTool` call count of `0`, on two independent live
+   runs, for a successful `Skill` invocation through unmodified production
+   wiring (`ipc.ts` → `agent.ts` → the real SDK). This is not fixable from
+   Axon's side; it is how the SDK's skill-invocation path works, and it
+   is one instance of a slightly broader fact: the SDK also auto-approves
+   some other in-`cwd`, clearly-safe operations before `canUseTool` runs,
+   not only `Skill` — so `canUseTool` should be understood as "the
+   backstop for everything that isn't already SDK-trusted," not literally
+   "consulted on every tool call." The boundary that actually matters
+   still holds exactly where it needs to: an out-of-`cwd` call still
+   reaches `canUseTool` and is correctly evaluated by `isToolCallAllowed`.
+   The real, live-verified boundary for `Skill` is the SDK's own
+   `skills: [...]` array, assembled server-side in `ipc.ts` from the
+   section's own installed-skill list and never influenced by model
+   output — Phase 10's Task 2 confirmed, on two independent live runs,
+   that a `Skill` call for a name outside that array is genuinely
+   rejected by the SDK itself (a `<tool_use_error>` naming the
+   allowlist explicitly), not merely hidden from a listing — including
+   against a skill fixture installed on disk via the same production
+   symlink path a real installed-but-unattached skill would use, proving
+   the rejection is the allowlist doing its job, not just "name not
+   found anywhere." A `Skill` call only loads that skill's own
+   instructions into context (content the section could already `Read`
+   via `skillsRoot`) — it grants no new filesystem, network, or exec
+   capability, and anything the skill's instructions get the model to do
+   next (`Bash`, `Read`, `Write`) still goes through this rule's full,
+   untouched four-layer lockdown. Full reasoning:
+   `docs/superpowers/specs/2026-08-09-axon-phase10-skill-tool-design.md`.
+
 4. **Design quality bar:** no Inter, no template-card syndrome, every screen ships
    loading/empty/error states. Tokens live in `theme.css` → tailwind config.
 5. Main-process modules stay Electron-free and dependency-injected so Vitest runs
