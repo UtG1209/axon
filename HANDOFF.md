@@ -14,6 +14,8 @@ confinement (Phase 9).
 Updated 2026-08-09 at the end of the session that enabled the SDK's
 `Skill` tool for sections with attached skills, live-verified against the
 real SDK (Phase 10).
+Updated 2026-08-10 at the end of the session that live-confirmed
+`sandbox.network` does NOT confine `WebFetch`/`WebSearch` (Phase 11).
 Read `CLAUDE.md` (onboarding + hard rules) and this file before doing anything.
 
 ## Who the user is
@@ -431,11 +433,14 @@ end-to-end through the SDK.
 
 **Deliberately out of scope, unchanged by this phase:** `Bash`'s network
 access remains completely unconfined (only filesystem was addressed, per
-the design spec); `WebFetch`/`WebSearch` confinement for `web: true`
-sections is still untested under `sandbox`; the `Skill` tool gap and its
-`allowedTools`-injection trap (both found in Phase 8) ~~remain dormant and
-deferred~~ **DONE in Phase 10** — see "What's next: Phase 10 — DONE" above
-and `docs/GOTCHAS.md`'s Phase 10 section.
+the design spec); ~~`WebFetch`/`WebSearch` confinement for `web: true`
+sections is still untested under `sandbox`~~ **DONE (evaluated) in Phase
+11 — confirmed firm NO-GO: `sandbox.network` confines neither tool** — see
+"What's next: Phase 11 — DONE" above and `docs/GOTCHAS.md`'s Phase 11
+section; the `Skill` tool gap and its `allowedTools`-injection trap (both
+found in Phase 8) ~~remain dormant and deferred~~ **DONE in Phase 10** —
+see "What's next: Phase 10 — DONE" above and `docs/GOTCHAS.md`'s Phase 10
+section.
 
 **A required manual step, not yet done by anyone:** an interactive check
 that the `notebooklm` skill — attached to Paper Summarizer, Deep Research,
@@ -486,28 +491,76 @@ actually matters is unaffected: an out-of-`cwd` call still reaches
 `canUseTool` and is correctly denied by `isToolCallAllowed`. `CLAUDE.md`
 Hard Rule 3 has been reworded accordingly.
 
-## What's next: Phase 11
+## What's next: Phase 11 — DONE (WebFetch/WebSearch network confinement evaluated, no production code changed)
 
-Two items carried forward unchanged from Phase 9/10, plus two longer-term
-candidates already on the queue:
-1. **`WebFetch`/`WebSearch` confinement under `sandbox.network` is still
-   untested.** Phase 8 flagged it, Phase 9 didn't touch it (filesystem
-   only), and Phase 10's scope was the `Skill` tool gap specifically —
-   whether a `web: true` section's in-process fetches are actually
-   confined by `sandbox.network.allowedDomains` at all remains unknown.
-2. **The manual `notebooklm` interactive-login check is still
+Phase 11 answered candidate 1 from the list below, as it stood at the end
+of Phase 10: whether `sandbox.network` confines `WebFetch`/`WebSearch` the
+way it confines `Bash`'s child-process network calls. **Real, live-confirmed
+answer: NO — firm NO-GO.** `sandbox.network`'s `allowedDomains`/
+`strictAllowlist` does not confine either tool; both are in-process SDK
+tools that bypass the sandbox's network-proxy layer entirely. A
+non-allowlisted-domain WebFetch (`https://example.org`, outside
+`allowedDomains: ['example.com']` with `strictAllowlist: true`) succeeded
+across 3 independent live runs; WebSearch's with-network and no-network arms
+both succeeded (`isError: false`) across three independent runs too, the
+third of which additionally captured the full verbatim result, showing
+byte-identical 9-link sets (Wikipedia, CNBC, AWS Bedrock, anthropic.com,
+platform.claude.com ×2, Anthropic news, Google Play, App Store) in both
+arms. This matches `sdk.d.ts:6154`'s own doc comment, confirmed by a live
+test rather than inferred from documentation alone. Design + plan:
+`docs/superpowers/specs/2026-08-10-axon-phase11-webfetch-sandbox-eval-design.md`,
+`docs/superpowers/plans/2026-08-10-axon-phase11-webfetch-sandbox-eval.md`.
+Full findings: `docs/GOTCHAS.md`'s Phase 11 section. Like Phase 8, this was
+a disposable evaluation with no production code changed — the harness lives
+in `scripts/sandbox-eval/tests/08-web-tools.mts`.
+
+**A real complication along the way, not the headline finding but worth
+knowing before re-running this harness:** the first run of all four
+specified tests came back denied across the board — including the baseline
+that has no `network` key configured at all — because of a pre-sandbox
+permission gate (`harness.mts` wires no `canUseTool`/`onUserDialog`/
+`permissions.allow` for `WebFetch`/`WebSearch`, so every approval dialog
+auto-cancels to deny in this headless context) completely unrelated to
+`sandbox.network`. It took `permissionMode: 'bypassPermissions'` +
+`allowDangerouslySkipPermissions: true` (via `extraOptions`) to get calls
+far enough to actually reach the network-sandbox layer being tested. See
+`docs/GOTCHAS.md`'s Phase 11 section for the full diagnosis.
+
+**Practical implication, now a disclosed, permanent scope boundary — not
+something "still open":** a section with `web: true` gets no network
+confinement from `sandbox` for `WebFetch`/`WebSearch`, even under a strict
+`allowedDomains` list — parallel to how `Bash`'s network access is already
+documented as unconfined (`CLAUDE.md` Hard Rule 6). If network confinement
+is ever required for a `web: true` section, `sandbox.network` alone cannot
+provide it.
+
+## What's next: Phase 12
+
+One item carried forward unchanged from Phase 9/10/11, one new item this
+phase's research surfaced, plus two longer-term candidates already on the
+queue:
+1. **The manual `notebooklm` interactive-login check is still
    outstanding**, as of this writing — nobody has yet exercised Paper
    Summarizer / Deep Research / Learn with `notebooklm` in the real
    running app to confirm its Google-login flow still works under Phase
    9's sandbox confinement. Check before assuming this is done; it wasn't
-   as of Phase 10.
+   as of Phase 11.
+2. **The `WebFetch(domain:...)` permission-rule mechanism** — mentioned in
+   passing in `sdk.d.ts`'s doc comment for
+   `sandbox.network.allowManagedDomainsOnly`, and in the broader `sandbox`
+   option's own doc comment ("Use `WebFetch` permission rules" for network
+   access control) — is a distinct, unevaluated mechanism from
+   `sandbox.network`, surfaced but not investigated during Phase 11's
+   research. A candidate for actually providing network confinement to a
+   `web: true` section, since Phase 11 confirmed `sandbox.network` itself
+   cannot.
 3. Per `CLAUDE.md`'s "Later phases" list and spec §11: the 3 custom skills
    (notebooklm wrapping `teng-lin/notebooklm-py`, yt-video-search via
    yt-dlp, yt-research-pipeline) deferred out of Phase 7's scope-down.
 4. The Internship Tracker panel (spec §11 flags this as possibly
    deserving its own dedicated panel, not just a section).
 
-Process: same as Phases 1-10 — brainstorm/design → writing-plans →
+Process: same as Phases 1-11 — brainstorm/design → writing-plans →
 subagent-driven execution (Opus 5 = integration/design-heavy tasks, Sonnet 5
 = well-specified tasks, task review + final whole-branch review, no commits
 until explicit approval at the end). **The user has said "subagent driven

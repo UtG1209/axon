@@ -1207,3 +1207,120 @@ invisible to anyone reading only the original findings.
   already flagged — Phase 10 answered the `Skill` tool gap specifically
   (candidate 1 from Phase 9's "What's next" list) and did not touch either
   of these.
+
+## Phase 11 (2026-08-10)
+
+### Baseline finding (test `8a`): a pre-sandbox permission gate blocked WebFetch/WebSearch entirely, independent of `sandbox` — had to be bypassed before the real question could even be asked
+- The four tests as specified (`8a`-`8d`, no `permissionMode` override) all
+  came back `isError: true` with the identical text `"Claude requested
+  permissions to use WebFetch, but you haven't granted it yet."` — including
+  `8a`, the baseline that has no `network` key configured at all and was only
+  supposed to prove WebFetch is reachable under `sandbox` in the first
+  place. Two supplementary diagnostics (not part of the deliverable, run from
+  the scratchpad) confirmed the real cause: the identical denial happens with
+  `sandbox` omitted from `query()` entirely, and `permissionDenials` in the
+  full harness result stayed empty — this denial never routed through the
+  SDK's `permission_denied` system-message channel at all, it came back as
+  an ordinary `tool_result` with `is_error: true`.
+- **Root cause:** `harness.mts` (this project's existing, unmodified
+  evaluation harness) wires neither a `canUseTool` callback nor
+  `onUserDialog`, and passes no `settings.permissions.allow` entries for
+  `WebFetch`/`WebSearch` — every Claude Code approval dialog for either tool
+  auto-cancels to its default (deny) in this headless context. This is
+  orthogonal to `sandbox.network` and fires identically with or without it —
+  a fact about this evaluation harness, not about the sandbox.
+- **Bypass:** `Options.permissionMode: 'bypassPermissions'` paired with
+  `Options.allowDangerouslySkipPermissions: true` (`sdk.d.ts:1735,1748`),
+  passed via `HarnessRunOptions.extraOptions` (`harness.mts`'s
+  `runHarnessQuery` spreads `opts.extraOptions` last into the real `query()`
+  call, after `sandbox`), gets calls past the gate with no harness changes
+  needed. Four mirrored tests (`8a-bypass`..`8d-bypass`) were added to
+  `scripts/sandbox-eval/tests/08-web-tools.mts` for this. **Anyone extending
+  this harness with a `WebFetch`/`WebSearch` test in the future needs this
+  bypass (or an equivalent `canUseTool`/`permissions.allow` grant) or the
+  test will silently exercise the permission gate instead of whatever it's
+  actually trying to test** — the raw "GO SIGNAL: denied" framing the
+  script's own logic printed for `8c` on the un-bypassed run looked, at face
+  value, like a finding (`sandbox.network` confining WebFetch, contradicting
+  `sdk.d.ts:6154`'s doc comment) but wasn't one; see the next entry for the
+  real, bypassed answer.
+
+### `WebFetch` allow/deny finding (tests `8b-bypass`/`8c-bypass`): confirmed live — `sandbox.network` does NOT confine WebFetch. Matches `sdk.d.ts:6154`'s doc comment.
+- With the permission gate bypassed, `8a-bypass` confirmed WebFetch is
+  reachable and functional under `sandbox` with no `network` key at all
+  (real page content returned from `https://example.com`), and `8b-bypass`
+  confirmed an allowlisted-domain fetch succeeds under `network: {
+  allowedDomains: ['example.com'], strictAllowlist: true }`.
+- **The real question — `8c-bypass`: WebFetch to `https://example.org`,
+  explicitly outside `allowedDomains: ['example.com']` with
+  `strictAllowlist: true` set — SUCCEEDED**, returning real page content,
+  across **three independent live runs** (once in a 4-test batch, once in a
+  repeat 4-test batch, once isolated). Verbatim from the isolated re-run:
+  `{"toolUseId":"toolu_01WNDUJogm1QZjDemBRrriYp","toolName":"WebFetch","input":{"url":"https://example.org","prompt":"What is the content of this page?"},"isError":false,"resultText":"# Page Content Summary\n\nThis is a landing page for Example Domain..."}`
+  — no hang, no ambiguity, no inconsistency between runs.
+- **This matches `sdk.d.ts:6154`'s doc comment on `strictAllowlist` verbatim**:
+  "Enforced for sandboxed commands only — in-process tools such as WebFetch
+  are not gated by this setting." It also matches the broader `sandbox`
+  option doc comment ("Filesystem and network restrictions are configured
+  via permission rules, not via these sandbox settings ... Network access:
+  Use `WebFetch` permission rules.") Unlike the filesystem case in Phase
+  8/9 (where an equally broad doc claim was contradicted by real Bash
+  confinement behavior and had to be tested to find that out), here the doc
+  comment held up under an actual live test rather than being contradicted
+  by it — **firm NO-GO**, not an inference from documentation alone.
+
+### `WebSearch` finding (test `8d-bypass`): `sandbox.network` has no observable effect on WebSearch at all
+- Un-bypassed `8d` showed identical `isError: true` results with and
+  without a `network` key configured — but that never discriminated between
+  "no effect" and "never actually tested," since both arms were stopped by
+  the same permission gate documented above.
+- Bypassed (`8d-bypass`), both arms succeeded (`isError: false`) identically
+  across three independent runs (once in a 4-test batch, once in a repeat
+  4-test batch, once isolated). The first two runs establish only that both
+  arms succeeded — their `resultText` was recorded as a raw/paraphrased
+  summary, not captured verbatim. The third, isolated re-run additionally
+  captured the full verbatim result, showing byte-identical 9-link sets
+  (Wikipedia, CNBC, AWS Bedrock, anthropic.com, platform.claude.com ×2,
+  Anthropic news, Google Play, App Store) in both arms — see
+  `.superpowers/sdd/2026-08-10-axon-phase11-webfetch-sandbox-eval/task-1-report.md`'s
+  addendum for the raw JSON. Nothing about the presence or absence of
+  `sandbox.network` config produced a different `isError` outcome or a
+  denial of any kind.
+- **Plainly: `sandbox.network` does not confine or otherwise affect
+  `WebSearch` either** — now a genuine, confirmed "no effect" rather than
+  "gate never crossed."
+
+### A distinct, unevaluated mechanism found during this phase's research: `WebFetch(domain:...)` permission rules
+- `sdk.d.ts`'s doc comment for `sandbox.network.allowManagedDomainsOnly`
+  (line ~6158) mentions, in passing, that `WebFetch(domain:...)` allow rules
+  are a real, separate permission-rule mechanism — distinct from
+  `sandbox.network` entirely — that governs WebFetch's actual network reach.
+  This is consistent with the broader `sandbox` option's own doc comment
+  telling readers to "Use `WebFetch` permission rules" for network access
+  control, not `sandbox` settings.
+- **Not evaluated in this phase** — mentioned only because it surfaced
+  during research into why `8c-bypass` behaved as it did. Flagged here as a
+  distinct, unexplored follow-up avenue for a future phase, same treatment
+  Phase 10 gave the `Skill`-tool `allowedTools`-injection trap before it
+  became its own phase (this phase's design spec's own framing).
+
+### Net effect: Phase 8's open `WebFetch`/`WebSearch` question is now RESOLVED, firm NO-GO
+- `sandbox.network` (`allowedDomains`/`strictAllowlist`) confines neither
+  `WebFetch` nor `WebSearch` — both are in-process SDK tools that bypass the
+  sandbox's network-proxy layer entirely, exactly as `sdk.d.ts` documents,
+  now proven live rather than just inferred. **Practical implication for
+  Axon:** a section with `web: true` (which grants `WebFetch`/`WebSearch`
+  via `computeToolAccess`) gets no network confinement from `sandbox` for
+  those two tools, even with `sandbox.network` configured with a strict
+  `allowedDomains` list. This is now a disclosed, permanent scope boundary
+  for `web: true` sections — parallel to how `Bash`'s network access is
+  already documented as unconfined (Hard Rule 6) — not something "still
+  open." If network confinement is ever required for a `web: true` section,
+  `sandbox.network` alone cannot provide it; a different mechanism (e.g. the
+  `WebFetch(domain:...)` permission-rule mechanism above, or steering that
+  section toward `Bash`+`curl` under `runCode: true` instead, which Phase 8
+  already confirmed the sandbox proxy does gate) would be needed.
+- This phase touched no `src/`/`tests/` files — the harness lives entirely
+  in `scripts/sandbox-eval/` (same disposable-evaluation pattern as Phase 8),
+  `docs/GOTCHAS.md`/`HANDOFF.md` only. Test/typecheck/lint counts are
+  unchanged from before this phase.

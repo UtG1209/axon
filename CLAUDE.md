@@ -92,13 +92,15 @@ Phase 6 design + plan: `docs/superpowers/specs/2026-08-04-axon-phase6-braingraph
   with zero extra dependencies, `allowWrite` genuinely gates writes, and
   `denyRead` (not `allowWrite`) is what gates reads. Left two open questions
   it deliberately did not answer: whether `sandbox.network` applies to the
-  in-process `WebFetch`/`WebSearch` tools, and the `Skill`-tool
-  `allowedTools`-injection trap (dormant only because `Skill` is absent from
-  `toolPolicy.ts`'s `ALL_TOOLS` — see `docs/GOTCHAS.md`'s Phase 8 section.
-  No longer dormant: Phase 10 deliberately added `'Skill'` to `tools` for
-  sections with attached skills — see the Phase 10 bullet below and Hard
-  Rule 3 for why that trap is now a documented, verified-safe exception
-  rather than a live gap).
+  in-process `WebFetch`/`WebSearch` tools (resolved in Phase 11: firm
+  NO-GO — `sandbox.network` confines neither tool, confirmed live across
+  multiple runs; see `docs/GOTCHAS.md`'s Phase 11 section), and the
+  `Skill`-tool `allowedTools`-injection trap (dormant only because `Skill`
+  is absent from `toolPolicy.ts`'s `ALL_TOOLS` — see `docs/GOTCHAS.md`'s
+  Phase 8 section. No longer dormant: Phase 10 deliberately added `'Skill'`
+  to `tools` for sections with attached skills — see the Phase 10 bullet
+  below and Hard Rule 3 for why that trap is now a documented, verified-safe
+  exception rather than a live gap).
 - **Phase 9 — DONE, pending user's manual verification**: Phase 8's verdict
   wired into production — `src/main/sandboxPolicy.ts`'s
   `computeSandboxSettings` is passed as `sandbox` on every `query()`, so
