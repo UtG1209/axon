@@ -20,9 +20,7 @@ Read `CLAUDE.md` (onboarding + hard rules) and this file before doing anything.
 
 ## Who the user is
 
-Data scientist; frontend is Claude's job. Targets AI Engineer / Data Scientist /
-NLP Engineer roles; applying to US Summer-2027 internships (international
-candidate — OPT/CPT matters). Prefers terse replies: the **caveman** skill is
+Data scientist; frontend is Claude's job. Prefers terse replies: the **caveman** skill is
 installed globally and should be active by default ("normal mode" disables).
 
 ## Non-negotiable user rules

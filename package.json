@@ -1,10 +1,10 @@
 {
   "name": "axon",
   "version": "1.0.0",
-  "description": "An Electron application with React and TypeScript",
+  "description": "A desktop assistant built on the Claude Agent SDK, with separate rules for each kind of work",
   "main": "./out/main/index.js",
-  "author": "example.com",
-  "homepage": "https://electron-vite.org",
+  "author": "Utkarsh Anshu Gupta",
+  "homepage": "https://github.com/UtG1209/axon",
   "scripts": {
     "format": "prettier --write .",
     "test": "vitest run",
